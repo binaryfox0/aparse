@@ -112,7 +112,8 @@ typedef enum
     APARSE_ARGUMENT_FLAG,
     APARSE_ARGUMENT_OPTION,
     APARSE_ARGUMENT_SUBPARSER,
-    APARSE_ARGUMENT_SUBPARSERS
+    APARSE_ARGUMENT_SUBPARSERS,
+    APARSE_ARGUMENT_EXTENSION
 } aparse_argument_kind_t;
 
 typedef enum
@@ -349,6 +350,12 @@ struct aparse_argument
         .children_count = sizeof(subparsers_) / sizeof((subparsers_)[0]) \
     }
 
+#define APARSE_EZ_EXTENSION(extension_args_) \
+    { \
+        .kind = APARSE_ARGUMENT_EXTENSION, \
+        .children = (extension_args_), \
+        .children_count = sizeof(extension_args_) / sizeof((extension_args_)[0]) \
+    }
 
 /* =========================================================================
  * Parser configuration

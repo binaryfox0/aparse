@@ -189,7 +189,39 @@ int main(int argc, char **argv)
      * build arguments
      * --------------------------------------------------------------------- */
 
-    const aparse_argument_t build_args[] = {
+    const aparse_argument_t extension_args[] = 
+    {
+        {
+            .kind = APARSE_ARGUMENT_OPTION,
+            .type = APARSE_TYPE_STRING,
+            .action = APARSE_ACTION_APPEND,
+            .longopt = "--define",
+            .metavar = "KEY=VALUE",
+            .out_val = &definitions,
+            .help = "Add a build definition (repeatable)"
+        },
+        {
+            .kind = APARSE_ARGUMENT_OPTION,
+            .type = APARSE_TYPE_STRING,
+            .action = APARSE_ACTION_APPEND,
+            .longopt = "--include",
+            .metavar = "DIR",
+            .out_val = &include_dirs,
+            .help = "Add an include directory (repeatable)"
+        },
+        {
+            .kind = APARSE_ARGUMENT_OPTION,
+            .type = APARSE_TYPE_STRING,
+            .longopt = "--feature",
+            .metavar = "NAME",
+            .out_val = &features,
+            .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 1),
+            .help = "Enable one or more features"
+        }
+    };
+
+    const aparse_argument_t build_args[] = 
+    {
         APARSE_EZ_COUNT_UINT(
             "-v", "--verbose", &verbosity,
             "Increase verbosity"),
@@ -243,33 +275,7 @@ int main(int argc, char **argv)
         APARSE_EZ_FLAG(
             NULL, "--warnings-as-errors", &warnings_as_errors,
             "Treat warnings as errors"),
-        {
-            .kind = APARSE_ARGUMENT_OPTION,
-            .type = APARSE_TYPE_STRING,
-            .action = APARSE_ACTION_APPEND,
-            .longopt = "--define",
-            .metavar = "KEY=VALUE",
-            .out_val = &definitions,
-            .help = "Add a build definition (repeatable)"
-        },
-        {
-            .kind = APARSE_ARGUMENT_OPTION,
-            .type = APARSE_TYPE_STRING,
-            .action = APARSE_ACTION_APPEND,
-            .longopt = "--include",
-            .metavar = "DIR",
-            .out_val = &include_dirs,
-            .help = "Add an include directory (repeatable)"
-        },
-        {
-            .kind = APARSE_ARGUMENT_OPTION,
-            .type = APARSE_TYPE_STRING,
-            .longopt = "--feature",
-            .metavar = "NAME",
-            .out_val = &features,
-            .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 1),
-            .help = "Enable one or more features"
-        }
+        APARSE_EZ_EXTENSION(extension_args)
     };
 
     /* ---------------------------------------------------------------------
