@@ -110,19 +110,6 @@
 
 typedef struct
 {
-    size_t processed_count;
-    size_t item_idx;
-} aparse__argument_state_t;
-
-typedef struct
-{
-    const aparse_argument_t *args;
-    size_t args_count;
-    aparse__argument_state_t *states;
-} aparse__scope_t;
-
-typedef struct
-{
     size_t argc;
     char *const *argv;
     size_t current_idx;

@@ -1,0 +1,147 @@
+#include "aparse_scope.h"
+
+#include <string.h>
+#include "aparse_internal.h"
+
+/* count all arguments through all extension arguments */
+static size_t aparse__count_all_args(
+        const aparse_argument_t *args,
+        const size_t args_count)
+{
+    size_t count = 0;
+    for(size_t i = 0; i < args_count; i++)
+    {
+        if(args[i].kind == APARSE_ARGUMENT_EXTENSION)
+            count += aparse__count_all_args(args[i].children, args[i].children_count);
+        else
+            count++;
+    }
+    return count;
+}
+
+aparse_error_t aparse__scope_create(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const aparse_config_t *config,
+        aparse__scope_t *out_scope)
+{
+    size_t args_total_count = 0;
+    if(!out_scope || (!args && args_count > 0) ||
+       !aparse__config_is_valid(config))
+        return APARSE_ERR_INVALID_ARGUMENT;
+
+    memset(out_scope, 0, sizeof(*out_scope));
+
+    args_total_count = aparse__count_all_args(args, args_count);
+
+    out_scope->args = args;
+    out_scope->args_count = args_count;
+
+    /* An empty scope is valid (e.g. a subcommand without arguments). */
+    if(args_total_count == 0)
+        return APARSE_ERR_OK;
+
+    if(args_total_count > (size_t)-1 / sizeof(*out_scope->states))
+    {
+        memset(out_scope, 0, sizeof(*out_scope));
+        return APARSE_ERR_SIZE_OVERFLOW;
+    }
+
+    out_scope->states = aparse__malloc(
+            config, sizeof(*out_scope->states) * args_total_count);
+    if(!out_scope->states)
+    {
+        memset(out_scope, 0, sizeof(*out_scope));
+        return APARSE_ERR_OUT_OF_MEMORY;
+    }
+
+    memset(out_scope->states, 0,
+            sizeof(*out_scope->states) * args_total_count);
+
+    return APARSE_ERR_OK;
+}
+
+
+static void aparse__apply_default(const aparse_argument_t *arg)
+{
+    if(!arg || !arg->out_val || !arg->default_val)
+        return;
+
+    /* Subcommands have no value, and array destinations hold an aparse_array_t. */
+    if(arg->kind == APARSE_ARGUMENT_SUBPARSERS || aparse__arg_is_array(arg))
+        return;
+
+    switch(arg->type)
+    {
+        case APARSE_TYPE_STRING:
+            if(arg->size == APARSE_STRING_UNBOUNDED)
+                *(const char **)arg->out_val = 
+                    *(const char *const *)arg->default_val;
+            else
+            {
+                /* Never read past the end of a shorter default string. */
+                const char *src = (const char *)arg->default_val;
+                size_t n = 0;
+
+                while(n < arg->size - 1 && src[n])
+                    n++;
+                memcpy(arg->out_val, src, n);
+                ((char *)arg->out_val)[n] = '\0';
+            }
+            break;
+
+        default:
+            memcpy(arg->out_val, arg->default_val, arg->size);
+            break;
+    }
+}
+
+/* Apply defaults to untouched arguments and publish final array sizes. */
+static void aparse__scope_finalize_impl(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const aparse__scope_t *scope,
+        size_t *index)
+{
+    for(size_t i = 0; i < args_count; i++)
+    {
+        if(args[i].kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            aparse__scope_finalize_impl(
+                    args[i].children,
+                    args[i].children_count,
+                    scope,
+                    index);
+            continue;
+        }
+
+        if(scope->states[*index].processed_count == 0)
+            aparse__apply_default(&args[i]);
+
+        if(aparse__arg_is_array(&args[i]) && args[i].out_val)
+            ((aparse_array_t *)args[i].out_val)->size =
+                    scope->states[*index].item_idx;
+
+        (*index)++;
+    }
+}
+
+void aparse__scope_finalize(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const aparse__scope_t *scope)
+{
+    size_t index = 0;
+    aparse__scope_finalize_impl(args, args_count, scope, &index);
+}
+
+void aparse__scope_destroy(
+        aparse__scope_t *scope, 
+        const aparse_config_t *config)
+{
+    if(!scope)
+        return;
+
+    aparse__free(config, scope->states);
+    memset(scope, 0, sizeof(*scope));
+}

@@ -244,7 +244,7 @@ int main(int argc, char **argv)
             .metavar = "DIR",
             .out_val = &output,
             .size = APARSE_STRING_UNBOUNDED,
-            .default_val = APARSE_PTR(char *, "build"),
+            .default_val = APARSE_PTR(const char *, "build"),
             .help = "Output directory"
         },
         {
@@ -303,10 +303,10 @@ int main(int argc, char **argv)
             .metavar = "FORMAT",
             .out_val = &network_format,
             .size = APARSE_STRING_UNBOUNDED,
-            .default_val = APARSE_PTR(char *, "table"),
+            .default_val = APARSE_PTR(const char *, "table"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)&network_format_choices
+                .userdata = (void *)(uintptr_t)&network_format_choices
             },
             .help = "Output format"
         },
@@ -388,10 +388,10 @@ int main(int argc, char **argv)
             .metavar = "FORMAT",
             .out_val = &service_list_format,
             .size = APARSE_STRING_UNBOUNDED,
-            .default_val = APARSE_PTR(char *, "table"),
+            .default_val = APARSE_PTR(const char *, "table"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)&service_format_choices
+                .userdata = (void *)(uintptr_t)&service_format_choices
             },
             .help = "Output format"
         }
@@ -471,10 +471,10 @@ int main(int argc, char **argv)
             .metavar = "WHEN",
             .out_val = &color,
             .size = APARSE_STRING_UNBOUNDED,
-            .default_val = APARSE_PTR(char *, "auto"),
+            .default_val = APARSE_PTR(const char *, "auto"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)&color_choices
+                .userdata = (void *)(uintptr_t)&color_choices
             },
             .help = "Color output policy"
         },
