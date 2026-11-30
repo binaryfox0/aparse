@@ -764,6 +764,57 @@ static int aparse__help_label_width(
     return APARSE__MIN(width, APARSE__DEFAULT_HELP_POSITION);
 }
 
+static void aparse__print_help_positionals_impl(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const int label_width,
+        const int term_width,
+        const int depth,
+        const bool include_optional,
+        const bool expand_subparsers,
+        bool *printed)
+{
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+        int label_len = 0;
+
+        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            aparse__print_help_positionals_impl(
+                    arg->children, arg->children_count,
+                    label_width, term_width, depth,
+                    include_optional, expand_subparsers, printed);
+            continue;
+        }
+
+        if(!include_optional && aparse__arg_is_optional(arg))
+            continue;
+
+        if(!*printed)
+        {
+            aparse__put_colored(APARSE__STREAM,
+                    APARSE__COLOR_BOLD_BLUE, "positional arguments:");
+            fputc('\n', APARSE__STREAM);
+            *printed = true;
+        }
+
+        label_len = aparse__print_argument_label(
+                APARSE__STREAM, depth, arg);
+        aparse__print_help_text(
+                label_len, label_width, arg, term_width);
+
+        if(expand_subparsers &&
+           arg->kind == APARSE_ARGUMENT_SUBPARSERS && arg->children)
+        {
+            aparse__print_help_positionals_impl(
+                    arg->children, arg->children_count,
+                    label_width, term_width, depth + 1,
+                    true, false, printed);
+        }
+    }
+}
+
 static void aparse__print_help_positionals(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -772,38 +823,50 @@ static void aparse__print_help_positionals(
 {
     bool printed = false;
 
-    for(size_t i = 0; i < args_count; i++)
-    {
-        int label_len = 0;
-
-        if(aparse__arg_is_optional(&args[i]))
-            continue;
-        if(!printed)
-        {
-            aparse__put_colored(APARSE__STREAM, 
-                    APARSE__COLOR_BOLD_BLUE, "positional arguments:");
-            fputc('\n', APARSE__STREAM);
-            printed = true;
-        }
-
-        label_len = aparse__print_argument_label(
-                APARSE__STREAM, 1, &args[i]);
-        aparse__print_help_text(label_len, label_width, 
-                &args[i], term_width);
-        if(args[i].kind != APARSE_ARGUMENT_SUBPARSERS || !args[i].children)
-            continue;
-
-        for(size_t j = 0; j < args[i].children_count; j++)
-        {
-            label_len = aparse__print_argument_label(
-                    APARSE__STREAM, 2, &args[i].children[j]);
-            aparse__print_help_text(label_len, label_width, 
-                    &args[i].children[j], term_width);
-        }
-    }
+    aparse__print_help_positionals_impl(
+            args, args_count, label_width, term_width,
+            1, false, true, &printed);
 
     if(printed)
         fputc('\n', APARSE__STREAM);
+}
+
+static void aparse__print_help_options_impl(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const int label_width,
+        const int term_width,
+        bool *printed)
+{
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+        int label_len = 0;
+
+        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            aparse__print_help_options_impl(
+                    arg->children, arg->children_count,
+                    label_width, term_width, printed);
+            continue;
+        }
+
+        if(!aparse__arg_is_optional(arg))
+            continue;
+
+        if(!*printed)
+        {
+            aparse__put_colored(APARSE__STREAM,
+                    APARSE__COLOR_BOLD_BLUE, "options:");
+            fputc('\n', APARSE__STREAM);
+            *printed = true;
+        }
+
+        label_len = aparse__print_argument_label(
+                APARSE__STREAM, 1, arg);
+        aparse__print_help_text(
+                label_len, label_width, arg, term_width);
+    }
 }
 
 static void aparse__print_help_options(
@@ -814,25 +877,8 @@ static void aparse__print_help_options(
 {
     bool printed = false;
 
-    for(size_t i = 0; i < args_count; i++)
-    {
-        int label_len = 0;
-
-        if(!aparse__arg_is_optional(&args[i]))
-            continue;
-        if(!printed)
-        {
-            aparse__put_colored(APARSE__STREAM, 
-                    APARSE__COLOR_BOLD_BLUE, "options:");
-            fputc('\n', APARSE__STREAM);
-            printed = true;
-        }
-
-        label_len = aparse__print_argument_label(
-                APARSE__STREAM, 1, &args[i]);
-        aparse__print_help_text(label_len, label_width, 
-                &args[i], term_width);
-    }
+    aparse__print_help_options_impl(
+            args, args_count, label_width, term_width, &printed);
 }
 
 void aparse_print_help(const aparse_result_t *result)
