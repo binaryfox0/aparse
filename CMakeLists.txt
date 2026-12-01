@@ -2,9 +2,12 @@ cmake_minimum_required(VERSION 3.10)
 
 project(aparse LANGUAGES C)
 
+include(CTest)
+
 option(APARSE_NO_ANSI_ESCAPE "Disable ANSI escape sequences in aparse's output" OFF)
 option(APARSE_BUILD_WITH_ASAN "Build aparse with AddressSanitizer" OFF)
-option(APARSE_BUILD_EXAMPLES "Build aparse's examples & tests" OFF)
+option(APARSE_BUILD_EXAMPLES "Build aparse's examples" OFF)
+option(APARSE_BUILD_TESTS "Build aparse's tests" OFF)
 # option(APARSE_LOG_STDOUT "Write aparse log messages to stdout" OFF)
 
 function(target_add_asan target_name)
@@ -89,4 +92,8 @@ target_add_strict_flags(aparse)
 
 if(APARSE_BUILD_EXAMPLES)
     add_subdirectory(example)
+endif()
+
+if(AVDEC_BUILD_TESTS)
+    add_subdirectory(tests)
 endif()
