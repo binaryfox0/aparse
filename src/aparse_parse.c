@@ -513,7 +513,7 @@ static aparse_error_t aparse__process_multi(
 {
     const aparse_argument_t *arg = NULL;
     aparse__argument_state_t *state = NULL;
-    const char *equal = NULL;
+    const char *value = NULL;
     size_t nargs_mode = 0;
     size_t nargs_count = 0;
     size_t available = 0;
@@ -525,22 +525,32 @@ static aparse_error_t aparse__process_multi(
     aparse_argument_t arg_copy = {0};
     aparse_error_t err = APARSE_ERR_OK;
 
-    if(!matched_arg || !aparse__config_is_valid(config) || 
+    if(!matched_arg || !aparse__config_is_valid(config) ||
             !scope || !persistent || !result)
         return APARSE_ERR_INVALID_ARGUMENT;
-    
+
     arg = matched_arg->arg;
-    if(!arg->out_val)
+    if(!arg || !arg->out_val)
         return APARSE_ERR_INVALID_DESTINATION;
-    if(arg->action != APARSE_ACTION_STORE && arg->action != APARSE_ACTION_APPEND)
+    if(arg->action < 0 || arg->action >= APARSE_ACTION_COUNT)
         return APARSE_ERR_INVALID_SPEC;
 
     nargs_mode = APARSE_NARGS_MODE(arg->nargs);
     nargs_count = APARSE_NARGS_COUNT(arg->nargs);
-    equal = carg ? strchr(carg, '=') : NULL;
-    available = equal != NULL;
 
-    /* Count the values that follow, up to the next option. */
+    if(carg)
+    {
+        value = carg;
+        if(arg->kind == APARSE_ARGUMENT_OPTION)
+        {
+            value = strchr(carg, '=');
+            if(value)
+                value++;
+        }
+    }
+
+    available = value != NULL;
+
     for(size_t i = persistent->current_idx; i < persistent->argc; i++)
     {
         if(!persistent->argv[i])
@@ -548,17 +558,18 @@ static aparse_error_t aparse__process_multi(
 
         if(nargs_mode == APARSE_NARGS_UNTIL)
         {
-            if(arg->terminator && 
+            if(arg->terminator &&
                     strcmp(persistent->argv[i], arg->terminator) == 0)
                 break;
         }
         else
         {
-            aparse__matched_argument_t matched_arg2 = 
+            aparse__matched_argument_t next =
                 aparse__match_arg(scope, persistent->argv[i], config);
-            if(matched_arg2.arg && !aparse__arg_is_positional(matched_arg2.arg))
+            if(next.arg && !aparse__arg_is_positional(next.arg))
                 break;
         }
+
         available++;
     }
 
@@ -566,9 +577,9 @@ static aparse_error_t aparse__process_multi(
     {
         case APARSE_NARGS_NONE:
             result->expected_count = 1;
-            if(available == 0)
-                return aparse__value_error(result, arg, NULL, 
-                        APARSE_UERR_MISSING_VALUE);
+            if(!available)
+                return aparse__value_error(
+                        result, arg, NULL, APARSE_UERR_MISSING_VALUE);
             count = 1;
             break;
 
@@ -577,16 +588,16 @@ static aparse_error_t aparse__process_multi(
                 return APARSE_ERR_INVALID_SPEC;
             result->expected_count = nargs_count;
             if(available < nargs_count)
-                return aparse__value_error(result, arg, NULL, 
-                        APARSE_UERR_MISSING_VALUE);
+                return aparse__value_error(
+                        result, arg, NULL, APARSE_UERR_MISSING_VALUE);
             count = nargs_count;
             break;
 
         case APARSE_NARGS_MINIMUM:
             result->expected_count = nargs_count;
             if(available < nargs_count)
-                return aparse__value_error(result, arg, NULL, 
-                        APARSE_UERR_MISSING_VALUE);
+                return aparse__value_error(
+                        result, arg, NULL, APARSE_UERR_MISSING_VALUE);
             count = available;
             break;
 
@@ -599,8 +610,8 @@ static aparse_error_t aparse__process_multi(
         case APARSE_NARGS_UNTIL:
             result->expected_count = nargs_count;
             if(available < nargs_count)
-                return aparse__value_error(result, arg, NULL, 
-                        APARSE_UERR_MISSING_VALUE);
+                return aparse__value_error(
+                        result, arg, NULL, APARSE_UERR_MISSING_VALUE);
             count = available;
             break;
 
@@ -610,13 +621,11 @@ static aparse_error_t aparse__process_multi(
 
     elem_size = aparse__estimate_elem_size(arg);
     state = &scope->states[matched_arg->idx];
-    if(!state)
-        return APARSE_ERR_INVALID_ARGUMENT;
+
     if(arg->action == APARSE_ACTION_STORE)
         state->item_idx = 0;
 
-    /* Flexible options may legitimately receive zero values. */
-    if(count == 0)
+    if(!count)
         return APARSE_ERR_OK;
 
     if(aparse__arg_is_array(arg))
@@ -624,11 +633,13 @@ static aparse_error_t aparse__process_multi(
         out_arr = arg->out_val;
         if(state->item_idx > (size_t)-1 - count)
             return APARSE_ERR_SIZE_OVERFLOW;
+
         required_capacity = state->item_idx + count;
-        err = aparse__array_reserve(out_arr, elem_size, 
-                required_capacity, config);
+        err = aparse__array_reserve(
+                out_arr, elem_size, required_capacity, config);
         if(err != APARSE_ERR_OK)
             return err;
+
         array_ptr = out_arr->data;
     }
     else
@@ -638,14 +649,16 @@ static aparse_error_t aparse__process_multi(
         return APARSE_ERR_INVALID_DESTINATION;
 
     arg_copy = *arg;
-    if(equal)
+
+    if(value)
     {
-        arg_copy.out_val = (uint8_t *)array_ptr + elem_size * state->item_idx++;
-        err = aparse__process_primitive(&arg_copy, equal + 1, result);
+        arg_copy.out_val =
+            (uint8_t *)array_ptr + elem_size * state->item_idx++;
+        err = aparse__process_primitive(&arg_copy, value, result);
         if(err != APARSE_ERR_OK)
         {
-            /* convert to the actual argument obj or stack-overflow */
-            result->arg = result->arg == &arg_copy ? arg : result->arg;
+            if(result->arg == &arg_copy)
+                result->arg = arg;
             return err;
         }
         count--;
@@ -653,50 +666,25 @@ static aparse_error_t aparse__process_multi(
 
     while(count--)
     {
-        if(persistent->current_idx >= persistent->argc || 
+        if(persistent->current_idx >= persistent->argc ||
                 !persistent->argv[persistent->current_idx])
             return APARSE_ERR_INTERNAL;
 
-        arg_copy.out_val = (uint8_t *)array_ptr + elem_size * state->item_idx++;
+        arg_copy.out_val =
+            (uint8_t *)array_ptr + elem_size * state->item_idx++;
+
         err = aparse__process_primitive(
-                &arg_copy, persistent->argv[persistent->current_idx++], 
+                &arg_copy, persistent->argv[persistent->current_idx++],
                 result);
         if(err != APARSE_ERR_OK)
         {
-            result->arg = result->arg == &arg_copy ? arg : result->arg;
+            if(result->arg == &arg_copy)
+                result->arg = arg;
             return err;
         }
     }
 
     return APARSE_ERR_OK;
-}
-
-static aparse_error_t aparse__process_option(
-        const aparse__matched_argument_t *matched_arg,
-        const char *carg,
-        const aparse_config_t *config,
-        aparse__scope_t *scope,
-        aparse__persistent_state_t *persistent,
-        aparse_result_t *result)
-{
-    return aparse__process_multi(
-            matched_arg, carg, 
-            config, scope, persistent, 
-            result);
-}
-
-
-static aparse_error_t aparse__process_positional(
-        const aparse__matched_argument_t *matched_arg,
-        const aparse_config_t *config,
-        aparse__scope_t *scope,
-        aparse__persistent_state_t *persistent,
-        aparse_result_t *result)
-{
-    return aparse__process_multi(
-            matched_arg, NULL, 
-            config, scope, persistent, 
-            result);
 }
 
 /* Append a child by value and return its address for recursive parsing. */
@@ -891,9 +879,10 @@ static aparse_error_t aparse__parse_recursive(
         switch(arg->kind)
         {
             case APARSE_ARGUMENT_POSITIONAL:
-                rc = aparse__process_positional(
-                        &matched_arg, config, &scope,
-                        persistent, result);
+                rc = aparse__process_multi(
+                        &matched_arg, carg, 
+                        config, &scope, persistent, 
+                        result);
                 if(rc == APARSE_ERR_OK)
                     scope.states[matched_arg.idx].processed_count = 1;
                 break;
@@ -927,8 +916,10 @@ static aparse_error_t aparse__parse_recursive(
                 break;
 
             case APARSE_ARGUMENT_OPTION:
-                rc = aparse__process_option(&matched_arg, carg, config, 
-                        &scope, persistent, result);
+                rc = aparse__process_multi(
+                        &matched_arg, carg, 
+                        config, &scope, persistent, 
+                        result);
                 if(rc == APARSE_ERR_OK)
                     scope.states[matched_arg.idx].processed_count++;
                 break;
