@@ -503,7 +503,6 @@ static APARSE__INLINE size_t aparse__estimate_elem_size(
             sizeof(const char *) : arg->size;
 }
 
-
 static aparse_error_t aparse__process_multi(
         const aparse__matched_argument_t *matched_arg,
         const char *carg,
@@ -521,6 +520,7 @@ static aparse_error_t aparse__process_multi(
     size_t count = 0;
     size_t elem_size = 0;
     size_t required_capacity = 0;
+    size_t value_idx = 0;
     void *array_ptr = NULL;
     aparse_array_t *out_arr = NULL;
     aparse_argument_t arg_copy = {0};
@@ -551,6 +551,7 @@ static aparse_error_t aparse__process_multi(
     }
 
     available = value != NULL;
+    value_idx = persistent->current_idx;
 
     while(persistent->current_idx < persistent->argc)
     {
@@ -558,6 +559,14 @@ static aparse_error_t aparse__process_multi(
         aparse__matched_argument_t next = {0};
 
         if(!next_value)
+            break;
+
+        if(nargs_mode == APARSE_NARGS_NONE && available)
+            break;
+
+        if((nargs_mode == APARSE_NARGS_EXACT ||
+                nargs_mode == APARSE_NARGS_MAXIMUM) &&
+                available >= nargs_count)
             break;
 
         if(nargs_mode == APARSE_NARGS_UNTIL)
@@ -671,23 +680,24 @@ static aparse_error_t aparse__process_multi(
         count--;
     }
 
-    while(count--)
+    while(count)
     {
-        if(persistent->current_idx >= persistent->argc ||
-                !persistent->argv[persistent->current_idx])
+        if(value_idx >= persistent->argc ||
+                !persistent->argv[value_idx])
             return APARSE_ERR_INTERNAL;
 
         arg_copy.out_val =
             (uint8_t *)array_ptr + elem_size * state->item_idx++;
         err = aparse__process_primitive(
-                &arg_copy, persistent->argv[persistent->current_idx++],
-                result);
+                &arg_copy, persistent->argv[value_idx++], result);
         if(err != APARSE_ERR_OK)
         {
             if(result->arg == &arg_copy)
                 result->arg = arg;
             return err;
         }
+
+        count--;
     }
 
     return APARSE_ERR_OK;
