@@ -19,7 +19,7 @@ TEST test_ez_option_macros(void)
     uint32_t uint_count = 0;
     const aparse_argument_t args[] = {
         APARSE_EZ_OPTION(
-            APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE,
+            APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_NARGS_NONE,
             "-s", "--string", string_value, sizeof(string_value), "string"),
         APARSE_EZ_INT("-i", "--int", &int_value, "integer"),
         APARSE_EZ_UINT(NULL, "--uint", &uint_value, "unsigned integer"),
@@ -119,7 +119,7 @@ TEST test_ez_composite_initializers(void)
     const aparse_argument_t string_option =
         APARSE_EZ_STRING("-s", "--string", &string_value, "string");
     const aparse_argument_t positional = APARSE_EZ_POSITIONAL(
-        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE,
+        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_NARGS_NONE,
         "TEXT", positional_value, sizeof(positional_value), "text");
     const aparse_argument_t child_args[] = {
         APARSE_EZ_FLAG(NULL, "--flag", &flag, "flag")

@@ -1,45 +1,74 @@
 # aparse
 
-**aparse** is a lightweight argument parsing library written in C, designed to provide a flexible and structured way to parse command-line arguments.
+**aparse** is a lightweight C library for parsing command-line arguments, with support for options, flags, positionals, repeated values, defaults, custom validation, and nested subcommands.
+
+It provides a small public API, EZ macros for common argument definitions, generated usage and help text, and clear separation between library errors and command-line errors.
 
 > [!WARNING]
-> **aparse is under active development, and its API may change at any time without notice.**
->
-> If you intend to use it in a project, consider pinning a specific version to avoid unexpected breaking changes. Alternatively, you can vendor the source and header files directly into your project to maintain a stable copy.
+> The API is under active development and may change.
 
 ## Features
 
-- **Argument parsing** — Support for command-line options and positional arguments.
-- **Short and long options** — Define arguments using short (`-v`) and long (`--verbose`) forms.
-- **Type conversion** — Parse argument values into their corresponding types.
-- **Subcommands** — Organize commands into nested scopes with support for subcommand dispatch.
-- **Argument validation** — Detect missing arguments, invalid values, unexpected arguments, and other parsing errors.
-- **Special actions** — Support built-in actions such as help and version.
-- **Structured results** — Retrieve parsed values, parsing information, and diagnostic information through structured result objects.
-- **Customizable diagnostics** — Let applications decide how parsing errors are presented.
+- Short and long options
+- Boolean flags and count actions
+- Required, optional, and repeated positional arguments
+- Fixed-size and borrowed string destinations
+- Integer, unsigned integer, float, and double conversion
+- Nested subcommands and argument extensions
+- Default values and custom value verifiers
+- Configurable allocators and ANSI-free terminal output
 
-## Getting Started
+## Build
 
-### Usage
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build
+```
 
-A basic example demonstrating how to define arguments, configure a parser, and process command-line input:
+Include the public header:
 
-**[Basic usage example](./example/example.c)**
+```c
+#include <aparse/aparse.h>
+```
 
-### Error Handling
+## Quick example
 
-`aparse` distinguishes between library-level errors and user-facing parsing errors.
+```c
+#include <stdbool>
+#include <aparse/aparse.h>
 
-- `aparse_error_t` represents errors encountered while executing library operations, such as invalid arguments or memory allocation failures.
-- `aparse_user_error_t` represents errors caused by user input, such as missing required arguments or invalid option values.
+int main(int argc, char **argv)
+{
+    bool verbose = false;
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG("-q", "--verbose", &verbose,
+                       "enable verbose output")
+    };
 
-A parsing operation can return `APARSE_ERR_OK` while still reporting a user-facing parsing error through `result->user_error`.
+    aparse_result_t result = {0};
+    aparse_error_t status = aparse_parse_from_argv(
+        argc, argv, args, sizeof(args) / sizeof(args[0]),
+        &aparse_default_config, &result);
 
-The library also provides diagnostic helpers:
+    if(status == APARSE_ERR_OK)
+    {
+        /* Parsing succeeded. */
+    }
+    else if(status == APARSE_ERR_USER)
+    {
+        aparse_print_error(&result);
+    }
 
-- `aparse_print_error()` — Print a parsing diagnostic to a specified stream.
-- `aparse_user_error_string()` — Retrieve a textual description of a user-facing error.
+    aparse_destroy_result(&result, &aparse_default_config);
+    return status == APARSE_ERR_OK ? 0 : 1;
+}
+```
+
+For complete API details, see [DOCS.md](./DOCS.md).
+
+A fuller runnable example is available in [example/example.c](./example/example.c).
 
 ## License
 
-See [LICENSE](./LICENSE) for details.
+See [LICENSE](./LICENSE).

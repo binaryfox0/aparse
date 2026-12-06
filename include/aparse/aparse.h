@@ -38,29 +38,60 @@
 #define APARSE__NARGS_SHIFT       (sizeof(size_t) * CHAR_BIT - 4)
 #define APARSE_NARGS_MODE_MASK    ((size_t)0xF << APARSE__NARGS_SHIFT)
 
+/*
+ * APARSE_MAX_DEPTH is the maximum number of active argument scopes, including
+ * the root scope.
+ * APARSE_STRING_UNBOUNDED (zero) selects pointer storage for strings.
+ *
+ * Value-count policy for options and positional arguments. Use
+ * APARSE_NARGS(mode, count) for modes that take a count. NONE is the plain
+ * value zero and consumes one value, not zero values. EXACT and MAXIMUM
+ * require a positive count; MINIMUM and UNTIL allow zero.
+ */
 typedef enum aparse_nargs_mode
 {
-    APARSE_NARGS_NONE    = 0, 
+    /* Consume exactly one value. Flags consume no values regardless of nargs. */
+    APARSE_NARGS_NONE    = 0,
+
+    /* Require count values; a short input produces APARSE_UERR_MISSING_VALUE. */
     APARSE_NARGS_EXACT,
+
+    /* Require count values, then consume until a recognized non-positional
+     * argument or the end of argv. The destination is an aparse_array_t. */
     APARSE_NARGS_MINIMUM,
+
+    /* Consume at most count values, stopping earlier at a recognized
+     * non-positional argument or the end of argv. A short input is allowed. */
     APARSE_NARGS_MAXIMUM,
+
+    /* Consume tokens until one exactly equals terminator, even when a token
+     * otherwise matches an option. The terminator is consumed, not stored.
+     * Require at least count values. A NULL terminator means consume to argv's
+     * end. */
     APARSE_NARGS_UNTIL,
+
+    /* Sentinel; not a valid mode. */
     APARSE_NARGS_COUNT
 } aparse_nargs_mode_t;
 
+/* Extract the mode or count from an APARSE_NARGS(...) encoding. */
 #define APARSE_NARGS_MODE(n)      \
     (((n) & APARSE_NARGS_MODE_MASK) >> APARSE__NARGS_SHIFT)
 #define APARSE_NARGS_COUNT(n)     ((n) & ~APARSE_NARGS_MODE_MASK)
 
-/* Integer-constant-expression assertion for static initializers. */
+/* Compile-time checks used to keep APARSE_NARGS usable in static initializers. */
 #define APARSE__STATIC_ASSERT_EXPR(c) \
     (0 * sizeof(char[(c) ? 1 : -1]))
 
+/* Encode a mode and count in size_t. The mode must be below
+ * APARSE_NARGS_COUNT; the count must fit outside the four high mode bits. */
 #define APARSE_NARGS(m, v) \
     (APARSE__STATIC_ASSERT_EXPR((m) < APARSE_NARGS_COUNT) + \
      APARSE__STATIC_ASSERT_EXPR((v) <= ~APARSE_NARGS_MODE_MASK) + \
      (((size_t)(m) << APARSE__NARGS_SHIFT) | (size_t)(v)))
 
+/* Create a one-element compound literal, commonly used for default_val.
+ * Its lifetime must cover parsing and any later use of the definition. */
 #define APARSE_PTR(type, value) (type[1]){(value)}
 
 
@@ -68,13 +99,9 @@ typedef enum aparse_nargs_mode
  * Allocator and dynamic array
  * ========================================================================= */
 
-/*
- * Custom allocator callbacks.
- *
- * All callbacks receive the allocator's userdata pointer.
- * The userdata must remain valid until all allocations made through this
- * allocator have been released.
- */
+/* Allocation callbacks. Parsing requires realloc and free; malloc is optional
+ * and falls back to realloc(userdata, NULL, size). Callbacks receive userdata.
+ * Keep userdata and the allocator valid until all its allocations are freed. */
 typedef void *(*aparse_malloc_fn)(void *userdata, size_t size);
 typedef void *(*aparse_realloc_fn)(void *userdata, void *ptr, size_t size);
 typedef void (*aparse_free_fn)(void *userdata, void *ptr);
@@ -87,6 +114,9 @@ typedef struct
     void *userdata;
 } aparse_alloc_t;
 
+/* Resizable storage used by APPEND and every non-NONE nargs mode. data holds
+ * size elements with capacity slots. Unbounded strings use borrowed const char *
+ * elements; other values occupy arg->size bytes per element. */
 typedef struct
 {
     void *data;
@@ -99,7 +129,10 @@ typedef struct
  * Argument types, kinds, and actions
  * ========================================================================= */
 
-/* Type of value stored in an argument's destination. */
+/* Value conversion/storage type. STRING is a borrowed const char * when size
+ * is APARSE_STRING_UNBOUNDED, otherwise a bounded char buffer. INT and UINT
+ * use 1, 2, 4, or 8-byte integer storage; FLOAT and DOUBLE use their C types.
+ * BOOL is supported for flags, not as a value-taking primitive. */
 typedef enum
 {
     APARSE_TYPE_STRING,
@@ -110,7 +143,10 @@ typedef enum
     APARSE_TYPE_BOOL
 } aparse_argument_type_t;
 
-/* How an argument is interpreted on the command line. */
+/* Argument role. POSITIONAL takes non-option input; FLAG takes no value;
+ * OPTION takes a value; SUBPARSERS selects a child command. SUBPARSER is the
+ * kind used for entries in a SUBPARSERS list. EXTENSION inserts definitions
+ * into the enclosing scope and has no independent command-line token. */
 typedef enum
 {
     APARSE_ARGUMENT_POSITIONAL,
@@ -121,12 +157,16 @@ typedef enum
     APARSE_ARGUMENT_EXTENSION
 } aparse_argument_kind_t;
 
+/* Destination update action. STORE writes a value (or replaces the value for
+ * repeated options); APPEND uses an aparse_array_t. COUNT increments an
+ * integer destination for each flag occurrence. STORE_TRUE aliases STORE
+ * and is handled as true for flags; STORE_FALSE sets a boolean flag false. */
 typedef enum
 {
     APARSE_ACTION_STORE = 0,
     APARSE_ACTION_APPEND,
     APARSE_ACTION_COUNT,
-    /* store_true is the default action of boolean */
+    /* Same value as STORE; sets a boolean flag to true. */
     APARSE_ACTION_STORE_TRUE = APARSE_ACTION_STORE,
     APARSE_ACTION_STORE_FALSE = 3
 } aparse_action_t;
@@ -155,19 +195,38 @@ typedef struct
  * ========================================================================= */
 
 /*
- * Describes an argument or subcommand.
- * 
- * Argument definitions are borrowed by the parser and must remain valid
- * throughout the parsing process. The parser does not modify them.
- * 
- * longopt and shortopt specify the option names, including their prefixes.
- * Users may choose their preferred prefixes, such as "--", "-", or "/".
- * 
- * ptr points to the destination where the parsed value is stored.
- * 
- * size specifies the destination storage size in bytes. For append actions
- * or nargs modes minimum and maximum, it instead specifies the size of
- * each destination element.
+ * One argument, flag, option, command entry, or argument-list extension.
+ * Definitions and strings referenced by them are borrowed, must remain valid
+ * throughout parsing, and are not modified by the parser.
+ *
+ * Matching is literal: option prefixes are caller supplied, no abbreviation
+ * is performed, and options accept NAME=value in either spelling. Configured
+ * help/version triggers are matched before user definitions. A SUBPARSERS
+ * selector matches a child's longopt.
+ *
+ * Destination requirements:
+ * - A string with size zero writes a borrowed input pointer through
+ *   const char **. A nonzero size writes a NUL-terminated char buffer; it must
+ *   have room for the complete value and its terminator.
+ * - INT/UINT require size 1, 2, 4, or 8. FLOAT and DOUBLE require their
+ *   corresponding C type sizes. BOOL is used with flag actions and requires
+ *   a bool destination.
+ * - APPEND or any nargs mode other than NONE requires an aparse_array_t
+ *   destination. Unbounded string elements are borrowed const char * values;
+ *   other elements occupy size bytes each.
+ *
+ * An untouched non-array value with default_val receives it at successful
+ * scope finalization. A default also makes a positional optional. Defaults
+ * are not applied to SUBPARSERS or array destinations.
+ *
+ * nargs is encoded with APARSE_NARGS(mode, count); NONE consumes one value.
+ * terminator is consulted by UNTIL. verify_fn runs after each converted value
+ * and receives a pointer to that value; a non-NULL return becomes the
+ * verification diagnostic. children/children_count hold command entries for
+ * SUBPARSERS or inserted definitions for EXTENSION.
+ *
+ * Destinations are written during parsing and are not rolled back after an
+ * error. Array size is published when its scope completes successfully.
  */
 struct aparse_argument
 {
@@ -197,18 +256,16 @@ struct aparse_argument
  * ========================================================================= */
 
 /*
- * Convenience initializers for common argument definitions.
+ * Convenience initializers for argument definitions. They can be used in
+ * static arrays. The generic OPTION and POSITIONAL forms expose type, action,
+ * nargs, destination, and size; use designated initializers for defaults,
+ * verification, terminators, or child metadata.
  *
- * These macros produce aparse_argument_t initializers and can be used in
- * static const argument arrays. For less common configurations, use a
- * designated initializer directly or the generic APARSE_EZ_OPTION and
- * APARSE_EZ_POSITIONAL macros.
- *
- * APARSE_EZ_STRING expects a char ** destination for dynamically managed
- * string storage. Use the generic macros with an explicit size for a fixed
- * caller-provided buffer.
- *
- * APARSE_EZ_SUBPARSERS expects children to be an actual array, not a pointer.
+ * EZ string forms store borrowed input pointers through char ** destinations;
+ * they do not allocate or copy string storage. For fixed buffers, use a
+ * generic form and pass the buffer capacity as size. SUBPARSER, SUBPARSERS,
+ * and EXTENSION macros take arrays because their counts are derived with
+ * sizeof; passing a pointer does not provide a valid element count.
  */
 
 #define APARSE_EZ_OPTION(type_, action_, nargs_, \
@@ -364,19 +421,18 @@ struct aparse_argument
  * Parser configuration
  * ========================================================================= */
 
+/* One literal short and/or long trigger spelling. */
 typedef struct
 {
     const char *shortopt;
     const char *longopt;
 } aparse_action_trigger_t;
 
-/*
- * Parser configuration.
- *
- * If config is NULL, the default system allocator is used.
- *
- * If a custom allocator is provided, all three callbacks must be valid.
- */
+/* Parser allocator and reserved help/version spellings. Parsing requires a
+ * non-NULL config with realloc and free callbacks; malloc is optional. NULL
+ * trigger members disable that spelling. The default config uses the system
+ * allocator, -h/--help, and -v/--version. Keep userdata valid until all
+ * allocations made through this config have been released. */
 typedef struct
 {
     aparse_alloc_t alloc;
@@ -391,38 +447,27 @@ extern const aparse_config_t aparse_default_config;
  * User input errors
  * ========================================================================= */
 
-/*
- * Describes the reason parsing stopped due to command-line input.
- *
- * These values are reported through aparse_result_t.
- *
- * APARSE_UERR_OK indicates that no user-level condition was reported.
- *
- * APARSE_UERR_HELP indicates that the user requested help. It is a
- * control-flow outcome, not an invalid-input error.
- */
+/* User-input outcomes are returned as APARSE_ERR_USER and detailed in the
+ * result. HELP and VERSION are control-flow requests, not malformed input. */
 typedef enum
 {
-    APARSE_UERR_OK,
+    APARSE_UERR_OK, /* No user-level condition occurred. */
 
-    APARSE_UERR_HELP,
-    APARSE_UERR_VERSION,
+    APARSE_UERR_HELP, /* A configured help trigger matched; parsing stopped. */
+    APARSE_UERR_VERSION, /* A configured version trigger matched; parsing stopped. */
 
-    /* Option errors */
-    APARSE_UERR_MISSING_VALUE,
-    APARSE_UERR_INVALID_VALUE,
-    APARSE_UERR_VALUE_OVERFLOW,
-    APARSE_UERR_VALUE_UNDERFLOW,
-    APARSE_UERR_VERIFICATION,
+    APARSE_UERR_MISSING_VALUE, /* An option/nargs argument lacked required values. */
+    APARSE_UERR_INVALID_VALUE, /* A token could not be converted to its declared type. */
+    APARSE_UERR_VALUE_OVERFLOW, /* A value exceeded the numeric range or string buffer. */
+    APARSE_UERR_VALUE_UNDERFLOW, /* A numeric value was below range or underflowed. */
+    APARSE_UERR_VERIFICATION, /* A verify callback rejected a converted value. */
 
-    /* Argument errors */
-    APARSE_UERR_UNEXPECTED_ARGUMENT,
-    APARSE_UERR_MISSING_POSITIONAL,
+    APARSE_UERR_UNEXPECTED_ARGUMENT, /* A root-scope token matched no argument. */
+    APARSE_UERR_MISSING_POSITIONAL, /* A required positional/command selector was absent. */
 
-    /* Command errors */
-    APARSE_UERR_UNKNOWN_COMMAND,
+    APARSE_UERR_UNKNOWN_COMMAND, /* A SUBPARSERS token matched no child longopt. */
 
-    APARSE__UERR_COUNT
+    APARSE__UERR_COUNT /* Sentinel: number of user-error values; not an outcome. */
 } aparse_user_error_t;
 
 
@@ -430,70 +475,36 @@ typedef enum
  * Library status codes
  * ========================================================================= */
 
-/*
- * Return status of parser operations.
- *
- * APARSE_ERR_OK:
- *     Parsing completed successfully.
- *
- * APARSE_ERR_HELP:
- *     A help request was encountered. This is a control-flow status,
- *     not an actual error. Parsing stops and the status propagates through
- *     nested parsing layers.
- *
- * APARSE_ERR_USER:
- *     Command-line input was invalid. Detailed information is available
- *     through aparse_result_t.
- *
- * Other APARSE_ERR_* values:
- *     A library, API, resource, or internal failure occurred.
- *
- * Result contract:
- *
- *     APARSE_ERR_OK:
- *         result->user_error == APARSE_UERR_OK
- *
- *     APARSE_ERR_HELP:
- *         result->user_error == APARSE_UERR_HELP
- *
- *     APARSE_ERR_USER:
- *         result->user_error != APARSE_UERR_OK
- *         and result->user_error != APARSE_UERR_HELP
- *
- *     Other errors:
- *         Result diagnostic fields are not guaranteed to be populated.
- */
+/* Operation status. APARSE_ERR_USER carries the detailed outcome in
+ * result->user_error. Other statuses indicate API, specification, allocation,
+ * depth, or internal failures; diagnostic fields may be incomplete. Some
+ * enumerated statuses are reserved and are not produced by the current argv
+ * implementation. */
 typedef enum
 {
-    APARSE_ERR_OK = 0,
+    APARSE_ERR_OK = 0, /* Operation completed successfully. */
 
-    /* API usage errors */
-    APARSE_ERR_UNIMPLEMENTED,
-    APARSE_ERR_INVALID_ARGUMENT,
+    APARSE_ERR_UNIMPLEMENTED, /* The requested operation has no implementation. */
+    APARSE_ERR_INVALID_ARGUMENT, /* A required API argument is NULL or invalid. */
 
-    /* Argument definition errors */
-    APARSE_ERR_INVALID_SPEC,
-    APARSE_ERR_DUPLICATE_NAME,
-    APARSE_ERR_INVALID_TYPE,
-    APARSE_ERR_INVALID_SIZE,
-    APARSE_ERR_INVALID_DESTINATION,
-    APARSE_ERR_TOO_DEEP,
+    APARSE_ERR_INVALID_SPEC, /* An argument kind, action, or nargs encoding is invalid. */
+    APARSE_ERR_DUPLICATE_NAME, /* Reserved: duplicate names; argv parsing does not emit it. */
+    APARSE_ERR_INVALID_TYPE, /* The type is unsupported for the requested conversion/action. */
+    APARSE_ERR_INVALID_SIZE, /* The destination size is unsupported for its type. */
+    APARSE_ERR_INVALID_DESTINATION, /* A required output destination is NULL or unusable. */
+    APARSE_ERR_TOO_DEEP, /* Parsing would exceed APARSE_MAX_DEPTH active scopes. */
 
-    /* Resource errors */
-    APARSE_ERR_OUT_OF_MEMORY,
-    APARSE_ERR_SIZE_OVERFLOW,
+    APARSE_ERR_OUT_OF_MEMORY, /* An allocator callback failed to provide storage. */
+    APARSE_ERR_SIZE_OVERFLOW, /* An allocation size or capacity calculation overflowed. */
 
-    /* Input/source handling errors */
-    APARSE_ERR_INVALID_CMDLINE,
-    APARSE_ERR_INVALID_ENCODING,
+    APARSE_ERR_INVALID_CMDLINE, /* Reserved for command-line string parsing. */
+    APARSE_ERR_INVALID_ENCODING, /* Reserved for input encoding validation. */
 
-    /* User input errors */
-    APARSE_ERR_USER,
+    APARSE_ERR_USER, /* Input caused a user outcome; inspect result->user_error. */
 
-    /* Internal errors */
-    APARSE_ERR_INTERNAL,
+    APARSE_ERR_INTERNAL, /* An unexpected internal consistency failure occurred. */
 
-    APARSE__ERR_COUNT
+    APARSE__ERR_COUNT /* Sentinel: number of library statuses; not a status. */
 } aparse_error_t;
 
 
@@ -501,17 +512,10 @@ typedef enum
  * Parse result types
  * ========================================================================= */
 
-/*
- * A selected subcommand and its selected descendants.
- *
- * command points to the subcommand's argument definition.
- * children.data stores an array of aparse_subcommand_node_t values (not
- * pointers). The root node in aparse_result_t has command == NULL and stores
- * the selected top-level subcommands in children.
- *
- * The complete tree is owned by aparse_result_t and must not be freed
- * separately.
- */
+/* A selected SUBPARSER entry and its recursively selected descendants.
+ * children.data is an array of node values. The result root has command ==
+ * NULL; its children are selected top-level commands. The tree is owned by
+ * the result and released by aparse_destroy_result(). */
 typedef struct aparse_subcommand_node
 {
     const aparse_argument_t *command;
@@ -526,53 +530,40 @@ typedef struct
 
 
 /*
- * Stores information produced during parsing.
+ * Parse outputs and diagnostics. argv strings and argument definitions are
+ * borrowed; dynamically allocated arrays and the selected command tree belong
+ * to the result and must be released with aparse_destroy_result().
  *
- * Dynamically allocated result storage is owned by the parser.
- * Call aparse_destroy_result() to release it.
- *
- * Argument definitions and input strings are borrowed.
- *
- * user_error:
- *     APARSE_UERR_OK means no user-level condition occurred.
- *     APARSE_UERR_HELP means help was requested.
- *     Other values describe invalid command-line input.
- *
- * scope_path:
- *     Path to the command scope containing the argument that triggered
- *     the error.
- *
- * arg:
- *     Argument definition associated with the condition, if applicable.
- *
- * strings:
- *     Additional strings associated with the condition. Their meaning
- *     depends on user_error.
- *
- * value:
- *     Input value associated with the condition, if applicable.
+ * user_error is APARSE_UERR_OK on success or identifies the user outcome for
+ * APARSE_ERR_USER. verification_error is the callback's borrowed message for
+ * a verification failure. expected_count is set for missing-value errors.
+ * arg and value identify relevant definitions/input where available;
+ * arg_count and stack describe the help/version scope and are populated for
+ * those requests. strings.data is const char *[] containing unexpected tokens
+ * or missing positional names. subcommand_root contains selected commands.
+ * Fields not relevant to an outcome may be zero or partially populated.
  */
 typedef struct
 {
-    /* Errors */
+    /* User outcome and associated details. */
     aparse_user_error_t user_error;
     const char *verification_error;
     size_t expected_count;
 
-    /* Argument context */
+    /* Argument or command associated with the outcome. */
     const aparse_argument_t *arg;
     size_t arg_count;
 
-    /* Scope / execution stack */
+    /* Scope chain, populated for help/version requests. */
     aparse_stack_frame_t stack[APARSE_MAX_DEPTH];
     size_t stack_frame_count;
 
     aparse_array_t strings;
 
-    /* Parsed value */
+    /* Input value associated with a conversion or command error. */
     const char *value;
 
-    /* Subcommands */
+    /* Selected subcommand tree. */
     aparse_subcommand_node_t subcommand_root;
 } aparse_result_t;
 
@@ -584,10 +575,10 @@ extern "C" {
  * Error strings
  * ========================================================================= */
 
-/* Returns a description of a library status code. */
+/* Return a static description; out-of-range values return "unknown error". */
 const char *aparse_strerror(const aparse_error_t err);
 
-/* Returns a description of a user-level condition. */
+/* Return a static description; out-of-range values return "unknown user error". */
 const char *aparse_user_strerror(const aparse_user_error_t err);
 
 
@@ -595,45 +586,26 @@ const char *aparse_user_strerror(const aparse_user_error_t err);
  * Parsing
  * ========================================================================= */
 
-/*
- * Retrieves the executable name from the process command line.
- *
- * out_buf:
- *     Destination buffer.
- *
- * size:
- *     Capacity of the destination buffer.
- */
+/* Write the current executable's basename when supported. A NULL buffer or
+ * zero size is ignored; on lookup failure or unsupported platforms, writes
+ * "unknown" when a nonempty buffer is supplied. */
 void aparse_get_program_name(
         char *out_buf,
         const size_t size);
 
 
 /*
- * Parses command-line arguments from argv.
+ * Parse argv beginning at argv[1]; argv[0] is treated as the program name.
+ * argc must be positive, argv and result must be non-NULL, and args may be
+ * NULL only when args_count is zero. config must provide realloc and free.
  *
- * argc, argv:
- *     Command-line arguments. Input strings are borrowed and must remain
- *     valid while the result is being inspected.
- *
- * args, args_count:
- *     Argument definitions for the root command.
- *
- * config:
- *     Optional parser configuration. NULL selects the default allocator.
- *
- * result:
- *     Receives parsing results and diagnostics.
- *
- * Returns:
- *     APARSE_ERR_OK on successful parsing.
- *     APARSE_ERR_HELP when help was requested.
- *     APARSE_ERR_USER when command-line input is invalid.
- *     Another APARSE_ERR_* value on library/API failure.
- *
- * The result must be released with aparse_destroy_result() when no longer
- * needed, provided it was initialized according to the implementation's
- * result-initialization contract.
+ * The result is zeroed before parsing. APARSE_ERR_OK means parsing and scope
+ * finalization completed. APARSE_ERR_USER reports invalid input or a
+ * help/version request; inspect result->user_error. Other statuses report
+ * library or API failures. Input strings and definitions are borrowed.
+ * Destination writes are not rolled back after an error. Arrays and command
+ * nodes allocated before return remain result-owned and must be released by
+ * aparse_destroy_result(), including after errors.
  */
 aparse_error_t aparse_parse_from_argv(
         const int argc,
@@ -644,15 +616,8 @@ aparse_error_t aparse_parse_from_argv(
         aparse_result_t *result);
 
 
-/*
- * Parses arguments from a command-line string.
- *
- * The command-line string is borrowed and must remain valid while the
- * result is being inspected.
- *
- * Return-value and result contracts are identical to
- * aparse_parse_from_argv().
- */
+/* Command-line-string parsing is not implemented. This currently returns
+ * APARSE_ERR_UNIMPLEMENTED without parsing or initializing result. */
 aparse_error_t aparse_parse_from_cmdline(
         const char *cmdline,
         const size_t cmdline_len,
@@ -666,15 +631,19 @@ aparse_error_t aparse_parse_from_cmdline(
  * Output
  * ========================================================================= */
 
-/* Prints usage information for the selected command. */
+/* Print usage for the command path and argument scope represented by result.
+ * Output goes to stderr by default; define APARSE_PRINT_TO_STDOUT when building
+ * the library to direct output to stdout. */
 void aparse_print_usage(
         const aparse_result_t *result);
 
-/* Prints user-input diagnostics from a parse result. */
+/* Print the diagnostic corresponding to result->user_error, using the same
+ * configured output stream as usage/help output. */
 void aparse_print_error(
         const aparse_result_t *result);
 
-/* Prints help for the specified command. */
+/* Print help for result->arg/result->arg_count when that context is present,
+ * using the same configured output stream as usage output. */
 void aparse_print_help(
         const aparse_result_t *result);
 
@@ -683,19 +652,16 @@ void aparse_print_help(
  * Cleanup
  * ========================================================================= */
 
-/* Releases storage owned by a dynamic array. */
+/* If array or config is NULL, do nothing. Otherwise free array->data with the
+ * config's free callback when present, then reset the array. Pass a config with
+ * the matching free callback to release storage correctly. */
 void aparse_destroy_array(
         aparse_array_t *array,
         const aparse_config_t *config);
 
-/*
- * Releases all memory owned by the result, including every nested
- * subcommand node and its child array.
- *
- * Pass the same allocator configuration used to parse the result. NULL uses
- * aparse_default_config and is valid when the default allocator was used.
- * Must be called once for every initialized result.
- */
+/* Release result-owned arrays and nested command nodes, then zero result.
+ * Pass the allocator configuration used for parsing. NULL selects the default
+ * config and is valid only for results allocated with that config. */
 void aparse_destroy_result(
         aparse_result_t *result,
         const aparse_config_t *config);

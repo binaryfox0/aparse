@@ -1,0 +1,300 @@
+# aparse documentation
+
+The following reference documents the public API and supported parser behavior.
+
+## Build
+
+The project uses CMake:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build
+```
+
+Include the public header:
+
+```c
+#include <aparse/aparse.h>
+```
+
+## Quick start
+
+```c
+#include <stdbool>
+#include <stdio>
+#include <aparse/aparse.h>
+
+int main(int argc, char **argv)
+{
+    bool verbose = false;
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG("-q", "--verbose", &verbose,
+                       "enable verbose output")
+    };
+
+    aparse_result_t result = {0};
+    aparse_error_t status = aparse_parse_from_argv(
+        argc, argv, args, sizeof(args) / sizeof(args[0]),
+        &aparse_default_config, &result);
+
+    if(status == APARSE_ERR_USER && result.user_error == APARSE_UERR_HELP)
+    {
+        aparse_print_usage(&result);
+        aparse_print_help(&result);
+    }
+    else if(status == APARSE_ERR_USER)
+    {
+        aparse_print_error(&result);
+    }
+    else if(status != APARSE_ERR_OK)
+    {
+        fprintf(stderr, "aparse: %s\n", aparse_strerror(status));
+    }
+
+    aparse_destroy_result(&result, &aparse_default_config);
+    return status == APARSE_ERR_OK ? 0 : 1;
+}
+```
+
+`argv[0]` is treated as the executable name. Parsing starts at `argv[1]`.
+
+The default parser configuration provides:
+
+- Allocator: `malloc`, `realloc`, and `free`
+- Help: `-h` and `--help`
+- Version: `-v` and `--version`
+
+A custom configuration must provide `realloc` and `free`. `malloc` is optional; when omitted, allocation uses `realloc(userdata, NULL, size)`.
+
+## Argument kinds
+
+| Kind | Meaning |
+|---|---|
+| `APARSE_ARGUMENT_POSITIONAL` | Unmatched token consumed in positional-definition order |
+| `APARSE_ARGUMENT_FLAG` | Option with no value; supports true, false, and count actions |
+| `APARSE_ARGUMENT_OPTION` | Named option with one or more values |
+| `APARSE_ARGUMENT_SUBPARSER` | One named subcommand in a subparsers children array |
+| `APARSE_ARGUMENT_SUBPARSERS` | Positional subcommand selector |
+| `APARSE_ARGUMENT_EXTENSION` | Splice a child argument array into the current scope |
+
+Option and flag names include caller-selected prefixes. Matching is literal and is not abbreviated. Options accept both separate values and `--name=value` syntax.
+
+## EZ macros
+
+These macros are intended for static or stack-created argument arrays:
+
+- `APARSE_EZ_OPTION(type, action, nargs, shortopt, longopt, out, size, help)`
+- `APARSE_EZ_POSITIONAL(type, action, nargs, metavar, out, size, help)`
+- `APARSE_EZ_STRING(shortopt, longopt, out, help)`
+- `APARSE_EZ_INT`, `APARSE_EZ_UINT`, `APARSE_EZ_FLOAT`, `APARSE_EZ_DOUBLE`
+- `APARSE_EZ_FLAG`, `APARSE_EZ_FLAG_FALSE`
+- `APARSE_EZ_COUNT`, `APARSE_EZ_COUNT_UINT`
+- `APARSE_EZ_POSITIONAL_STRING`, `APARSE_EZ_POSITIONAL_INT`, `APARSE_EZ_POSITIONAL_UINT`, `APARSE_EZ_POSITIONAL_FLOAT`, `APARSE_EZ_POSITIONAL_DOUBLE`
+- `APARSE_EZ_SUBPARSER(name, help, children_array)`
+- `APARSE_EZ_SUBPARSERS(metavar, subparser_array)`
+- `APARSE_EZ_EXTENSION(extension_args_array)`
+
+`APARSE_EZ_STRING` expects `char **`; the destination points to the borrowed command-line string. For a fixed `char[]` buffer, use `APARSE_EZ_OPTION` or `APARSE_EZ_POSITIONAL` with `sizeof(buffer)`.
+
+`APARSE_EZ_SUBPARSERS` and `APARSE_EZ_SUBPARSER` require actual arrays, not the first element of a decayed pointer, because their macros calculate `sizeof(array) / sizeof(array[0])`.
+
+## Value conversion
+
+`aparse_argument_t.type` selects conversion:
+
+- `APARSE_TYPE_STRING`: fixed `char[]` or borrowed `char *`
+- `APARSE_TYPE_INT`: signed integer destination
+- `APARSE_TYPE_UINT`: unsigned integer destination
+- `APARSE_TYPE_FLOAT`: `float`
+- `APARSE_TYPE_DOUBLE`: `double`
+- `APARSE_TYPE_BOOL`: `bool`, used with flag actions
+
+Integer parsing accepts signed or unsigned decimal input and `0x`, `0b`, and `0o` prefixes. Destination size must be 1, 2, 4, or 8 bytes. Floats and doubles use range and underflow checks. Fixed strings must have room for a terminating NUL; otherwise parsing reports `APARSE_UERR_VALUE_OVERFLOW`.
+
+A custom verifier may reject a converted value:
+
+```c
+static const char *verify_mode(
+    void *userdata,
+    const aparse_argument_t *argument,
+    const void *value)
+{
+    (void)userdata;
+    (void)argument;
+    return *(const int *)value >= 0 ? NULL : "mode must not be negative";
+}
+```
+
+Verification runs after conversion. Failure is reported as `APARSE_UERR_VERIFICATION` and `verification_error` receives the callback string.
+
+## Actions
+
+- `APARSE_ACTION_STORE`: replace the destination with one parsed value
+- `APARSE_ACTION_APPEND`: append values to an `aparse_array_t`
+- `APARSE_ACTION_COUNT`: increment an integer or unsigned destination for every occurrence
+- `APARSE_ACTION_STORE_TRUE`: set a bool destination to true
+- `APARSE_ACTION_STORE_FALSE`: set a bool destination to false
+
+For booleans, `APARSE_EZ_FLAG` stores true and `APARSE_EZ_FLAG_FALSE` stores false. Count actions require an integer or unsigned destination.
+
+## Number of values
+
+Use `APARSE_NARGS(mode, count)` in `nargs`:
+
+| Mode | Behavior |
+|---|---|
+| `APARSE_NARGS_NONE` | Consume exactly one value for options/positionals; flags consume no values |
+| `APARSE_NARGS(APARSE_NARGS_EXACT, v)` | Require exactly `v` values |
+| `APARSE_NARGS(APARSE_NARGS_MINIMUM, v)` | Require at least `v` values; consume available consecutive values |
+| `APARSE_NARGS(APARSE_NARGS_MAXIMUM, v)` | Consume at most `v` values |
+| `APARSE_NARGS(APARSE_NARGS_UNTIL, v)` | Require at least `v` values and stop at `terminator` |
+
+For `UNTIL`, set `terminator` to the token that ends the value list. The terminator is consumed and not stored.
+
+Arguments with an APPEND action or any nargs mode other than `NONE` use an `aparse_array_t *` destination. `size` is the destination element size for append and minimum/maximum array storage. The parser reserves array storage, writes elements, and sets `array.size` during scope finalization.
+
+## Defaults
+
+Set `default_val` to a pointer containing the default value. Defaults are applied only to untouched arguments at scope finalization.
+
+- Fixed-string defaults are copied up to the buffer capacity and NUL terminated.
+- Unbounded strings copy the `const char *` value.
+- Primitive defaults are copied using `arg->size` bytes.
+- Positionals with a default are optional.
+- Subcommands and array destinations do not apply defaults through `default_val`.
+
+## Subcommands
+
+A subcommand selector is a `APARSE_ARGUMENT_SUBPARSERS` positional-like entry. Each child is a `APARSE_ARGUMENT_SUBPARSER` whose `longopt` is the command name and `children` contains that command's arguments:
+
+```c
+static const aparse_argument_t run_args[] = {
+    APARSE_EZ_FLAG(NULL, "--force", &force, "force the operation")
+};
+
+static const aparse_argument_t commands[] = {
+    APARSE_EZ_SUBPARSER("run", "run an operation", run_args)
+};
+
+static const aparse_argument_t args[] = {
+    APARSE_EZ_SUBPARSERS("COMMAND", commands)
+};
+```
+
+Selected subcommands are recorded in `aparse_result_t.subcommand_root.children`. Each node contains the selected command definition and its selected descendant nodes. Nesting is limited by `APARSE_MAX_DEPTH`, currently 8.
+
+An `APARSE_ARGUMENT_EXTENSION` entry flattens `children` into the current scope. It is not a subcommand boundary.
+
+## Parsing API
+
+### `aparse_parse_from_argv`
+
+```c
+aparse_error_t aparse_parse_from_argv(
+    int argc,
+    char *const *argv,
+    const aparse_argument_t *args,
+    size_t args_count,
+    const aparse_config_t *config,
+    aparse_result_t *result);
+```
+
+The implementation requires:
+
+- `argc > 0`
+- a non-NULL `argv`
+- a valid `config` with `realloc` and `free` callbacks
+- a non-NULL `result`
+- `args != NULL` if `args_count > 0`
+
+The parser rejects missing values and required positionals, unknown commands, unexpected root arguments, invalid/overflowing values, verification failures, and invalid specifications. Input strings and argument definitions are borrowed and must remain valid while the result is inspected.
+
+The result is zeroed at the start of parsing. Allocate it with `{0}` and release parser-owned storage once parsing is complete.
+
+### `aparse_parse_from_cmdline`
+
+This function is declared but unimplemented. It always returns `APARSE_ERR_UNIMPLEMENTED`.
+
+## Result and status handling
+
+`aparse_error_t` describes library/API outcomes. `aparse_user_error_t` describes command-line conditions stored in `result.user_error`.
+
+```c
+aparse_error_t status = aparse_parse_from_argv(...);
+
+if(status == APARSE_ERR_OK)
+{
+    /* result.user_error is APARSE_UERR_OK */
+}
+else if(status == APARSE_ERR_USER)
+{
+    if(result.user_error == APARSE_UERR_HELP)
+        aparse_print_help(&result);
+    else
+        aparse_print_error(&result);
+}
+else
+{
+    fprintf(stderr, "%s\n", aparse_strerror(status));
+}
+```
+
+Help and version requests return `APARSE_ERR_USER`, not `APARSE_ERR_OK` or a separate help status:
+
+- `APARSE_UERR_HELP`
+- `APARSE_UERR_VERSION`
+
+Invalid input uses:
+
+- `APARSE_UERR_MISSING_VALUE`
+- `APARSE_UERR_INVALID_VALUE`
+- `APARSE_UERR_VALUE_OVERFLOW`
+- `APARSE_UERR_VALUE_UNDERFLOW`
+- `APARSE_UERR_VERIFICATION`
+- `APARSE_UERR_UNEXPECTED_ARGUMENT`
+- `APARSE_UERR_MISSING_POSITIONAL`
+- `APARSE_UERR_UNKNOWN_COMMAND`
+
+Use `aparse_strerror(status)` and `aparse_user_strerror(result.user_error)` for textual status descriptions.
+
+## Result fields
+
+- `user_error`: the detected user condition
+- `verification_error`: non-NULL verifier text when verification fails
+- `expected_count`: expected value count for missing-value diagnostics
+- `arg` and `arg_count`: argument definition context associated with the outcome
+- `stack` and `stack_frame_count`: root and nested scope frames
+- `strings`: dynamically allocated diagnostic strings
+- `value`: the input value associated with an error, when applicable
+- `subcommand_root`: selected subcommand tree
+
+For `APARSE_UERR_MISSING_POSITIONAL` and `APARSE_UERR_UNEXPECTED_ARGUMENT`, `strings` contains the names or unexpected tokens. For `APARSE_UERR_UNKNOWN_COMMAND`, `arg` is the subparsers entry and `value` is the unknown command.
+
+## Output
+
+The output functions are:
+
+- `aparse_get_program_name(char *buffer, size_t size)`: writes the executable basename on Linux/Windows, or `"unknown"` when it cannot obtain it
+- `aparse_print_usage(const aparse_result_t *)`: prints usage for the selected scope
+- `aparse_print_error(const aparse_result_t *)`: prints a diagnostic for `result.user_error`
+- `aparse_print_help(const aparse_result_t *)`: prints positionals and options in the selected scope
+
+By default, these diagnostics use `stderr`. Defining `APARSE_PRINT_TO_STDOUT` before compilation routes them through `stdout`. ANSI escapes are enabled by default and can be disabled by defining `APARSE_NO_ANSI_ESCAPE`.
+
+## Cleanup
+
+```c
+aparse_destroy_result(&result, &aparse_default_config);
+```
+
+Pass the same allocator configuration used to parse the result. Passing `NULL` selects `aparse_default_config`, and is valid for default-allocator results. `aparse_destroy_result()` releases selected subcommand nodes and child arrays, diagnostic strings, and parser-owned result storage, then zeroes the result.
+
+Call `aparse_destroy_array(array, config)` for an `aparse_array_t` allocated by the parser or a compatible custom allocator. It frees `array->data` and zeroes the array. Do not destroy array storage separately if it is already owned and released recursively by `aparse_destroy_result()`.
+
+Argument definitions and input strings are not owned by the result and are not freed.
+
+## Example
+
+See [example/example.c](./example/example.c) for a complete nested-command implementation demonstrating flags, count actions, append actions, positionals, subcommands, extensions, defaults, and verification callbacks.
