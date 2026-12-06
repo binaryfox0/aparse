@@ -35,13 +35,18 @@
 #define APARSE_MAX_DEPTH          8
 #define APARSE_STRING_UNBOUNDED   0
 
-#define APARSE__NARGS_SHIFT       (sizeof(size_t) * CHAR_BIT - 2)
+#define APARSE__NARGS_SHIFT       (sizeof(size_t) * CHAR_BIT - 4)
+#define APARSE_NARGS_MODE_MASK    ((size_t)0xF << APARSE__NARGS_SHIFT)
 
-#define APARSE_NARGS_MODE_MASK    ((size_t)0x3 << APARSE__NARGS_SHIFT)
-#define APARSE_NARGS_NONE         0
-#define APARSE_NARGS_EXACT        1
-#define APARSE_NARGS_MINIMUM      2
-#define APARSE_NARGS_MAXIMUM      3
+typedef enum aparse_nargs_mode
+{
+    APARSE_NARGS_NONE    = 0, 
+    APARSE_NARGS_EXACT,
+    APARSE_NARGS_MINIMUM,
+    APARSE_NARGS_MAXIMUM,
+    APARSE_NARGS_UNTIL,
+    APARSE_NARGS_COUNT
+} aparse_nargs_mode_t;
 
 #define APARSE_NARGS_MODE(n)      \
     (((n) & APARSE_NARGS_MODE_MASK) >> APARSE__NARGS_SHIFT)
@@ -52,7 +57,7 @@
     (0 * sizeof(char[(c) ? 1 : -1]))
 
 #define APARSE_NARGS(m, v) \
-    (APARSE__STATIC_ASSERT_EXPR((m) <= APARSE_NARGS_MAXIMUM) + \
+    (APARSE__STATIC_ASSERT_EXPR((m) < APARSE_NARGS_COUNT) + \
      APARSE__STATIC_ASSERT_EXPR((v) <= ~APARSE_NARGS_MODE_MASK) + \
      (((size_t)(m) << APARSE__NARGS_SHIFT) | (size_t)(v)))
 
@@ -179,6 +184,7 @@ struct aparse_argument
     void *out_val;
     size_t size;
     size_t nargs;
+    const char *terminator;
     aparse_verify_t verify;
 
     const struct aparse_argument *children;
@@ -204,9 +210,6 @@ struct aparse_argument
  *
  * APARSE_EZ_SUBPARSERS expects children to be an actual array, not a pointer.
  */
-
-#define APARSE_EZ__NARGS_ONE \
-    APARSE_NARGS(APARSE_NARGS_EXACT, 1)
 
 #define APARSE_EZ_OPTION(type_, action_, nargs_, \
         shortopt_, longopt_, \
@@ -238,27 +241,27 @@ struct aparse_argument
 
 #define APARSE_EZ_STRING(shortopt_, longopt_, out_val_, help_) \
     APARSE_EZ_OPTION( \
-        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         shortopt_, longopt_, out_val_, APARSE_STRING_UNBOUNDED, help_)
 
 #define APARSE_EZ_INT(shortopt_, longopt_, out_val_, help_) \
     APARSE_EZ_OPTION( \
-        APARSE_TYPE_INT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_INT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         shortopt_, longopt_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_UINT(shortopt_, longopt_, out_val_, help_) \
     APARSE_EZ_OPTION( \
-        APARSE_TYPE_UINT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_UINT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         shortopt_, longopt_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_FLOAT(shortopt_, longopt_, out_val_, help_) \
     APARSE_EZ_OPTION( \
-        APARSE_TYPE_FLOAT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_FLOAT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         shortopt_, longopt_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_DOUBLE(shortopt_, longopt_, out_val_, help_) \
     APARSE_EZ_OPTION( \
-        APARSE_TYPE_DOUBLE, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_DOUBLE, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         shortopt_, longopt_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ__FLAG(action_, shortopt_, longopt_, out_val_, help_) \
@@ -310,27 +313,27 @@ struct aparse_argument
 
 #define APARSE_EZ_POSITIONAL_STRING(metavar_, out_val_, help_) \
     APARSE_EZ_POSITIONAL( \
-        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_STRING, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         metavar_, out_val_, APARSE_STRING_UNBOUNDED, help_)
 
 #define APARSE_EZ_POSITIONAL_INT(metavar_, out_val_, help_) \
     APARSE_EZ_POSITIONAL( \
-        APARSE_TYPE_INT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_INT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         metavar_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_POSITIONAL_UINT(metavar_, out_val_, help_) \
     APARSE_EZ_POSITIONAL( \
-        APARSE_TYPE_UINT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_UINT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         metavar_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_POSITIONAL_FLOAT(metavar_, out_val_, help_) \
     APARSE_EZ_POSITIONAL( \
-        APARSE_TYPE_FLOAT, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_FLOAT, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         metavar_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_POSITIONAL_DOUBLE(metavar_, out_val_, help_) \
     APARSE_EZ_POSITIONAL( \
-        APARSE_TYPE_DOUBLE, APARSE_ACTION_STORE, APARSE_EZ__NARGS_ONE, \
+        APARSE_TYPE_DOUBLE, APARSE_ACTION_STORE, APARSE_NARGS_NONE, \
         metavar_, out_val_, sizeof(*(out_val_)), help_)
 
 #define APARSE_EZ_SUBPARSER(name_, help_, children_) \

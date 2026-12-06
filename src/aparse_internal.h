@@ -88,8 +88,6 @@
 #define APARSE__MAX(a, b) ((a) > (b) ? (a) : (b))
 #define APARSE__MIN(a, b) ((a) < (b) ? (a) : (b))
 #define APARSE__NULL_TO_EMPTY(x) ((x) ? (x) : "")
-#define APARSE__NARGS_IS_FLEXIBLE(nargs) \
-    ((nargs) == APARSE_NARGS_MINIMUM || (nargs) == APARSE_NARGS_MAXIMUM)
 
 #define APARSE__COLOR_DEFAULT       "\x1b[0m"
 #define APARSE__COLOR_GREEN         "\x1b[32m"

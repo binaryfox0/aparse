@@ -91,7 +91,6 @@ const char *aparse__positional_name(
 
 bool aparse__arg_is_array(const aparse_argument_t *arg)
 {
-    return arg && arg->kind == APARSE_ARGUMENT_OPTION &&
-           (arg->action == APARSE_ACTION_APPEND || 
-            APARSE__NARGS_IS_FLEXIBLE(APARSE_NARGS_MODE(arg->nargs)));
+    return arg && arg->action == APARSE_ACTION_APPEND || 
+            APARSE_NARGS_MODE(arg->nargs) != APARSE_NARGS_NONE;
 }
