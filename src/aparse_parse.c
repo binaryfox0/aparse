@@ -503,6 +503,7 @@ static APARSE__INLINE size_t aparse__estimate_elem_size(
             sizeof(const char *) : arg->size;
 }
 
+
 static aparse_error_t aparse__process_multi(
         const aparse__matched_argument_t *matched_arg,
         const char *carg,
@@ -551,26 +552,32 @@ static aparse_error_t aparse__process_multi(
 
     available = value != NULL;
 
-    for(size_t i = persistent->current_idx; i < persistent->argc; i++)
+    while(persistent->current_idx < persistent->argc)
     {
-        if(!persistent->argv[i])
+        const char *next_value = persistent->argv[persistent->current_idx];
+        aparse__matched_argument_t next = {0};
+
+        if(!next_value)
             break;
 
         if(nargs_mode == APARSE_NARGS_UNTIL)
         {
             if(arg->terminator &&
-                    strcmp(persistent->argv[i], arg->terminator) == 0)
+                    strcmp(next_value, arg->terminator) == 0)
+            {
+                persistent->current_idx++;
                 break;
+            }
         }
         else
         {
-            aparse__matched_argument_t next =
-                aparse__match_arg(scope, persistent->argv[i], config);
+            next = aparse__match_arg(scope, next_value, config);
             if(next.arg && !aparse__arg_is_positional(next.arg))
                 break;
         }
 
         available++;
+        persistent->current_idx++;
     }
 
     switch(nargs_mode)
@@ -672,7 +679,6 @@ static aparse_error_t aparse__process_multi(
 
         arg_copy.out_val =
             (uint8_t *)array_ptr + elem_size * state->item_idx++;
-
         err = aparse__process_primitive(
                 &arg_copy, persistent->argv[persistent->current_idx++],
                 result);
