@@ -187,5 +187,6 @@ void aparse_destroy_result(
 
     aparse__destroy_subcommand_node(&result->subcommand_root, allocator);
     aparse_destroy_array(&result->strings, allocator);
+    aparse__free(allocator, result->cmdline_storage);
     memset(result, 0, sizeof(*result));
 }

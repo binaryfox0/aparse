@@ -24,15 +24,12 @@
 
 #include "aparse_internal.h"
 
-#include <ctype.h>
-#include <errno.h>
-#include <float.h>
-#include <math.h>
-#include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 
 #include "aparse_scope.h"
 #include "aparse_array.h"
+#include "aparse_values.h"
 
 /* ========================================================================= */
 /* MARK: Argument helpers                                                    */
@@ -203,293 +200,6 @@ static aparse__matched_argument_t aparse__match_arg(
             carg, &idx, &positional);
 
     return matched.idx != SIZE_MAX ? matched : positional;
-}
-
-/* ========================================================================= */
-/* MARK: Value processing                                                    */
-/* ========================================================================= */
-
-static aparse_error_t aparse__value_error(
-        aparse_result_t *result,
-        const aparse_argument_t *arg,
-        const char *value,
-        const aparse_user_error_t error)
-{
-    result->user_error = error;
-    result->arg = arg;
-    result->value = value;
-    return APARSE_ERR_USER;
-}
-
-#define APARSE__STORE_INTEGER(utype, stype, umax, smin, smax) \
-    do { \
-        if(is_unsigned) \
-        { \
-            if(num > (uint64_t)(umax)) \
-                return aparse__value_error( \
-                        result, arg, carg, \
-                        APARSE_UERR_VALUE_OVERFLOW); \
-            *(utype *)arg->out_val = (utype)num; \
-        } \
-        else \
-        { \
-            const uint64_t sign_bit = (uint64_t)(smax) + UINT64_C(1); \
-            if(is_negative) \
-            { \
-                if(num > sign_bit) \
-                    return aparse__value_error( \
-                            result, arg, carg, \
-                            APARSE_UERR_VALUE_UNDERFLOW); \
-                *(stype *)arg->out_val = num == sign_bit ? \
-                    (stype)(smin) : (stype)-(stype)num; \
-            } \
-            else \
-            { \
-                if(num > (uint64_t)(smax)) \
-                    return aparse__value_error( \
-                            result, arg, carg, \
-                            APARSE_UERR_VALUE_OVERFLOW); \
-                *(stype *)arg->out_val = (stype)num; \
-            } \
-        } \
-        return APARSE_ERR_OK; \
-    } while(0)
-
-/*
- * Increment through the unsigned type so that wrap-around is well defined
- * (signed overflow would be undefined behaviour).
- */
-#define APARSE__INCREMENT_INTEGER(utype) \
-    do { ++*(utype *)arg->out_val; return APARSE_ERR_OK; } while(0)
-
-static aparse_error_t aparse__increment_integer(const aparse_argument_t *arg)
-{
-    if(!arg)
-        return APARSE_ERR_INVALID_ARGUMENT;
-    if(!arg->out_val)
-        return APARSE_ERR_INVALID_DESTINATION;
-    if(arg->type != APARSE_TYPE_INT && arg->type != APARSE_TYPE_UINT)
-        return APARSE_ERR_INVALID_TYPE;
-
-    switch(arg->size)
-    {
-        case sizeof(uint8_t):  APARSE__INCREMENT_INTEGER(uint8_t);
-        case sizeof(uint16_t): APARSE__INCREMENT_INTEGER(uint16_t);
-        case sizeof(uint32_t): APARSE__INCREMENT_INTEGER(uint32_t);
-        case sizeof(uint64_t): APARSE__INCREMENT_INTEGER(uint64_t);
-        default: return APARSE_ERR_INVALID_SIZE;
-    }
-}
-
-static aparse_error_t aparse__process_integer(
-        const aparse_argument_t *arg,
-        const char *carg,
-        aparse_result_t *result)
-{
-    const char *p = carg;
-    char *endptr = NULL;
-    bool is_unsigned = false;
-    bool is_negative = false;
-    int base = 10;
-    unsigned long long parsed = 0;
-    uint64_t num = 0;
-
-    if(!arg || !carg || !result)
-        return APARSE_ERR_INVALID_ARGUMENT;
-    if(!arg->out_val)
-        return APARSE_ERR_INVALID_DESTINATION;
-    if(arg->type != APARSE_TYPE_INT && arg->type != APARSE_TYPE_UINT)
-        return APARSE_ERR_INVALID_TYPE;
-    if(arg->size != sizeof(uint8_t) && arg->size != sizeof(uint16_t) &&
-       arg->size != sizeof(uint32_t) && arg->size != sizeof(uint64_t))
-        return APARSE_ERR_INVALID_SIZE;
-
-    is_unsigned = arg->type == APARSE_TYPE_UINT;
-    if(*p == '-' || *p == '+')
-    {
-        is_negative = *p == '-';
-        p++;
-    }
-    if(is_negative && is_unsigned)
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-    if(*p == '\0' || *p == '+' || *p == '-' || isspace((unsigned char)*p))
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-
-    if(p[0] == '0' && p[1] != '\0')
-    {
-        switch(tolower((unsigned char)p[1]))
-        {
-            case 'x': base = 16; p += 2; break;
-            case 'b': base = 2;  p += 2; break;
-            case 'o': base = 8;  p += 2; break;
-            default:  base = 8;          break;
-        }
-    }
-
-    /*
-     * Re-validate after the base prefix: strtoull() itself accepts leading
-     * whitespace and signs, so "0x-5" or "0x" must be rejected here.
-     */
-    if(!isalnum((unsigned char)*p))
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-
-    errno = 0;
-    parsed = strtoull(p, &endptr, base);
-    if(endptr == p || *endptr != '\0')
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-    if(errno == ERANGE || parsed > (unsigned long long)UINT64_MAX)
-        return aparse__value_error(result, arg, carg, is_negative ? 
-                APARSE_UERR_VALUE_UNDERFLOW : APARSE_UERR_VALUE_OVERFLOW);
-
-    num = (uint64_t)parsed;
-    switch(arg->size)
-    {
-        case sizeof(uint8_t):
-            APARSE__STORE_INTEGER(uint8_t, int8_t, 
-                    UINT8_MAX, INT8_MIN, INT8_MAX);
-        case sizeof(uint16_t):
-            APARSE__STORE_INTEGER(uint16_t, int16_t, 
-                    UINT16_MAX, INT16_MIN, INT16_MAX);
-        case sizeof(uint32_t):
-            APARSE__STORE_INTEGER(uint32_t, int32_t, 
-                    UINT32_MAX, INT32_MIN, INT32_MAX);
-        case sizeof(uint64_t):
-            APARSE__STORE_INTEGER(uint64_t, int64_t, 
-                    UINT64_MAX, INT64_MIN, INT64_MAX);
-        default:
-            return APARSE_ERR_INVALID_SIZE;
-    }
-}
-
-#undef APARSE__STORE_INTEGER
-#undef APARSE__INCREMENT_INTEGER
-
-static aparse_error_t aparse__process_float(
-        const aparse_argument_t *arg,
-        const char *carg,
-        aparse_result_t *result)
-{
-    char *endptr = NULL;
-    long double value = 0.0L;
-    long double max_value = 0.0L;
-
-    if(!arg || !carg || !result)
-        return APARSE_ERR_INVALID_ARGUMENT;
-    if(!arg->out_val)
-        return APARSE_ERR_INVALID_DESTINATION;
-    if(arg->type != APARSE_TYPE_FLOAT && arg->type != APARSE_TYPE_DOUBLE)
-        return APARSE_ERR_INVALID_TYPE;
-    if((arg->type == APARSE_TYPE_FLOAT && arg->size != sizeof(float)) ||
-       (arg->type == APARSE_TYPE_DOUBLE && arg->size != sizeof(double)))
-        return APARSE_ERR_INVALID_SIZE;
-    if(*carg == '\0' || isspace((unsigned char)*carg))
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-
-    errno = 0;
-    value = strtold(carg, &endptr);
-    if(endptr == carg || *endptr != '\0')
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_INVALID_VALUE);
-    if(errno == ERANGE)
-    {
-        if(isinf(value))
-            return aparse__value_error(result, arg, carg, 
-                    APARSE_UERR_VALUE_OVERFLOW);
-        if(value == 0.0L)
-            return aparse__value_error(result, arg, carg, 
-                    APARSE_UERR_VALUE_UNDERFLOW);
-    }
-
-    max_value = arg->type == APARSE_TYPE_FLOAT ? 
-        (long double)FLT_MAX : (long double)DBL_MAX;
-    if(isfinite(value) && fabsl(value) > max_value)
-        return aparse__value_error(result, arg, carg, 
-                APARSE_UERR_VALUE_OVERFLOW);
-
-    if(arg->type == APARSE_TYPE_FLOAT)
-    {
-        float converted = (float)value;
-        if(value != 0.0L && converted == 0.0f)
-            return aparse__value_error(result, arg, carg, 
-                    APARSE_UERR_VALUE_UNDERFLOW);
-        *(float *)arg->out_val = converted;
-    }
-    else
-    {
-        double converted = (double)value;
-        if(value != 0.0L && converted == 0.0)
-            return aparse__value_error(result, arg, carg, 
-                    APARSE_UERR_VALUE_UNDERFLOW);
-        *(double *)arg->out_val = converted;
-    }
-
-    return APARSE_ERR_OK;
-}
-
-static aparse_error_t aparse__process_primitive(
-        const aparse_argument_t *arg,
-        const char *carg,
-        aparse_result_t *result)
-{
-    aparse_error_t rc = APARSE_ERR_OK;
-
-    if(!arg || !carg || !result)
-        return APARSE_ERR_INVALID_ARGUMENT;
-    if(!arg->out_val)
-        return APARSE_ERR_INVALID_DESTINATION;
-
-    switch(arg->type)
-    {
-        case APARSE_TYPE_STRING:
-        {
-            size_t len = 0;
-            if(arg->size == APARSE_STRING_UNBOUNDED)
-            {
-                *(const char **)arg->out_val = carg;
-                break;
-            }
-
-            /* The buffer must hold the string plus its terminating NUL. */
-            len = strlen(carg);
-            if(len >= arg->size)
-            {
-                rc = aparse__value_error(result, arg, carg, 
-                        APARSE_UERR_VALUE_OVERFLOW);
-                break;
-            }
-            memcpy(arg->out_val, carg, len + 1);
-            break;
-        }
-
-        case APARSE_TYPE_INT:
-        case APARSE_TYPE_UINT:
-            rc = aparse__process_integer(arg, carg, result);
-            break;
-
-        case APARSE_TYPE_FLOAT:
-        case APARSE_TYPE_DOUBLE:
-            rc = aparse__process_float(arg, carg, result);
-            break;
-
-        default:
-            return APARSE_ERR_INVALID_TYPE;
-    }
-
-    if(rc == APARSE_ERR_OK && arg->verify.verify_fn)
-    {
-        result->verification_error = arg->verify.verify_fn(
-                arg->verify.userdata, arg, arg->out_val);
-        if(result->verification_error)
-            return aparse__value_error(result, arg, carg, 
-                    APARSE_UERR_VERIFICATION);
-    }
-
-    return rc;
 }
 
 /* ========================================================================= */
@@ -1020,7 +730,133 @@ aparse_error_t aparse_parse_from_argv(
             &result->subcommand_root, config, &persistent, result);
 }
 
-aparse_error_t aparse_parse_from_cmdline(
+static void aparse__parse_win32_cmdline(
+        const char *cmdstart,
+        char **argv,
+        char *args,
+        size_t *argument_count,
+        size_t *character_count)
+{
+    const char *p = cmdstart;
+    char c = '\0';
+    bool copy_character = false;
+    bool in_quotes = false;
+    size_t numslash = 0;
+
+    *character_count = 0;
+    *argument_count = 1;
+
+    /* Parse the program name. */
+    if(argv != NULL)
+        *argv++ = args;
+
+    do
+    {
+        if(*p == '"')
+        {
+            in_quotes = !in_quotes;
+            c = *p++;
+            continue;
+        }
+
+        ++*character_count;
+
+        if(args != NULL)
+            *args++ = *p;
+
+        c = *p++;
+
+    } while(c != '\0' && (in_quotes || (c != ' ' && c != '\t')));
+
+    if(c == '\0')
+        --p;
+    else if(args != NULL)
+        *(args - 1) = '\0';
+
+    in_quotes = false;
+
+    /* Parse remaining arguments. */
+    for(;;)
+    {
+        if(*p != '\0')
+            while(*p == ' ' || *p == '\t')
+                ++p;
+
+        if(*p == '\0')
+            break;
+
+        if(argv != NULL)
+            *argv++ = args;
+
+        ++*argument_count;
+
+        /* Parse one argument. */
+        for(;;)
+        {
+            copy_character = true;
+            numslash = 0;
+
+            /* Count consecutive backslashes. */
+            while(*p == '\\')
+            {
+                ++p;
+                ++numslash;
+            }
+
+            if(*p == '"')
+            {
+                if(numslash % 2u == 0)
+                {
+                    if(in_quotes && p[1] == '"')
+                    {
+                        ++p;
+                    }
+                    else
+                    {
+                        copy_character = false;
+                        in_quotes = !in_quotes;
+                    }
+                }
+
+                numslash /= 2u;
+            }
+
+            /* Copy backslashes. */
+            while(numslash > 0)
+            {
+                if(args != NULL)
+                    *args++ = '\\';
+
+                ++*character_count;
+                --numslash;
+            }
+
+            /* Check end of argument. */
+            if(*p == '\0' || (!in_quotes && (*p == ' ' || *p == '\t')))
+                break;
+
+            /* Copy character. */
+            if(copy_character)
+            {
+                if(args != NULL)
+                    *args++ = *p;
+
+                ++*character_count;
+            }
+
+            ++p;
+        }
+
+        /* Null-terminate argument. */
+        if(args != NULL)
+            *args++ = '\0';
+
+        ++*character_count;
+    }
+
+}
+
+aparse_error_t aparse_parse_from_win32_cmdline(
         const char *cmdline,
         const size_t cmdline_len,
         const aparse_argument_t *args,
@@ -1028,11 +864,73 @@ aparse_error_t aparse_parse_from_cmdline(
         const aparse_config_t *config,
         aparse_result_t *result)
 {
-    (void)cmdline;
-    (void)cmdline_len;
-    (void)args;
-    (void)args_count;
-    (void)config;
-    (void)result;
-    return APARSE_ERR_UNIMPLEMENTED;
+    aparse_error_t rc = APARSE_ERR_OK;
+    char *cmdline_copy = NULL;
+    char **argv = NULL;
+    char *token_storage = NULL;
+    size_t argument_count = 0;
+    size_t character_count = 0;
+    size_t parsed_argument_count = 0;
+    size_t parsed_character_count = 0;
+
+    if(!cmdline || (!args && args_count > 0) ||
+       !aparse__config_is_valid(config) || !result)
+        return APARSE_ERR_INVALID_ARGUMENT;
+
+    memset(result, 0, sizeof(*result));
+    if(cmdline_len == SIZE_MAX)
+        return APARSE_ERR_SIZE_OVERFLOW;
+
+    cmdline_copy = aparse__malloc(config, cmdline_len + 1);
+    if(!cmdline_copy)
+        return APARSE_ERR_OUT_OF_MEMORY;
+
+    memcpy(cmdline_copy, cmdline, cmdline_len);
+    cmdline_copy[cmdline_len] = '\0';
+
+    aparse__parse_win32_cmdline(
+            cmdline_copy, NULL, NULL,
+            &argument_count, &character_count);
+
+    if(argument_count > (size_t)INT_MAX ||
+       argument_count > SIZE_MAX / sizeof(*argv))
+    {
+        rc = APARSE_ERR_SIZE_OVERFLOW;
+        goto cleanup;
+    }
+
+    argv = aparse__malloc(config, argument_count * sizeof(*argv));
+    if(!argv)
+    {
+        rc = APARSE_ERR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+
+    token_storage = aparse__malloc(config, character_count);
+    if(!token_storage)
+    {
+        rc = APARSE_ERR_OUT_OF_MEMORY;
+        goto cleanup;
+    }
+
+    aparse__parse_win32_cmdline(
+            cmdline_copy, argv, token_storage,
+            &parsed_argument_count, &parsed_character_count);
+    if(parsed_argument_count != argument_count ||
+       parsed_character_count != character_count)
+    {
+        rc = APARSE_ERR_INTERNAL;
+        goto cleanup;
+    }
+
+    rc = aparse_parse_from_argv(
+            (int)argument_count, argv, args, args_count, config, result);
+    result->cmdline_storage = token_storage;
+    token_storage = NULL;
+
+cleanup:
+    aparse__free(config, token_storage);
+    aparse__free(config, argv);
+    aparse__free(config, cmdline_copy);
+    return rc;
 }

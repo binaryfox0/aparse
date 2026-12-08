@@ -565,6 +565,9 @@ typedef struct
 
     /* Selected subcommand tree. */
     aparse_subcommand_node_t subcommand_root;
+
+    /* Backing storage for tokens from aparse_parse_from_win32_cmdline(). */
+    char *cmdline_storage;
 } aparse_result_t;
 
 #ifdef __cplusplus
@@ -616,9 +619,10 @@ aparse_error_t aparse_parse_from_argv(
         aparse_result_t *result);
 
 
-/* Command-line-string parsing is not implemented. This currently returns
- * APARSE_ERR_UNIMPLEMENTED without parsing or initializing result. */
-aparse_error_t aparse_parse_from_cmdline(
+/* Parse a Windows-style command line of cmdline_len bytes. The input need not
+ * be NUL-terminated. Tokens are backed by result-owned storage and remain
+ * valid until aparse_destroy_result() is called. */
+aparse_error_t aparse_parse_from_win32_cmdline(
         const char *cmdline,
         const size_t cmdline_len,
         const aparse_argument_t *args,

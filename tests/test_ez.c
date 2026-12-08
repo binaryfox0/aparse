@@ -110,6 +110,33 @@ TEST test_ez_invalid_numeric_value(void)
     PASS();
 }
 
+TEST test_win32_cmdline_parsing(void)
+{
+    char *word = NULL;
+    int number = 0;
+    const char cmdline[] = {
+        'a', 'p', 'p', ' ', '"', 't', 'w', 'o', ' ', 'w', 'o', 'r', 'd', 's',
+        '"', ' ', '4', '2'
+    };
+    const aparse_argument_t args[] = {
+        APARSE_EZ_POSITIONAL_STRING("WORD", &word, "word"),
+        APARSE_EZ_POSITIONAL_INT("NUMBER", &number, "number")
+    };
+    aparse_result_t result = {0};
+    const aparse_error_t status = aparse_parse_from_win32_cmdline(
+            cmdline, sizeof(cmdline), args, ARRAY_COUNT(args),
+            &aparse_default_config, &result);
+
+    ASSERT_EQ(APARSE_ERR_OK, status);
+    ASSERT_EQ(APARSE_UERR_OK, result.user_error);
+    ASSERT_STR_EQ("two words", word);
+    ASSERT_EQ(42, number);
+    ASSERT(result.cmdline_storage != NULL);
+
+    aparse_destroy_result(&result, &aparse_default_config);
+    PASS();
+}
+
 TEST test_ez_composite_initializers(void)
 {
     char *string_value = NULL;
@@ -158,6 +185,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_ez_option_macros);
     RUN_TEST(test_ez_positional_macros);
     RUN_TEST(test_ez_invalid_numeric_value);
+    RUN_TEST(test_win32_cmdline_parsing);
     RUN_TEST(test_ez_composite_initializers);
     GREATEST_MAIN_END();
 }
