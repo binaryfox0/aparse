@@ -1,22 +1,36 @@
 # aparse
 
-**aparse** is a lightweight C library for parsing command-line arguments, with support for options, flags, positionals, repeated values, defaults, custom validation, and nested subcommands.
+[English](README.md) · [Tiếng Việt](README.vi.md)
 
-It provides a small public API, EZ macros for common argument definitions, generated usage and help text, and clear separation between library errors and command-line errors.
+**aparse** is a small, dependency-free C11 library for parsing command-line arguments.
 
-> [!WARNING]
-> The API is under active development and may change.
+It supports common CLI patterns such as flags, options, positionals, repeated values, subcommands, defaults, validation, generated help, and custom allocators. The API is intentionally small and has no runtime dependencies beyond the C standard library.
 
 ## Features
 
-- Short and long options
-- Boolean flags and count actions
-- Required, optional, and repeated positional arguments
+- Short and long option names, plus caller-defined option prefixes
+- Literal matching and `--option=value` / `--option value` forms
+- Boolean flags and counted integer or unsigned flags
+- Required and optional positional arguments
+- Repeatable options and append-style `aparse_array_t` destinations
+- Exact, minimum, maximum, and terminator-delimited value counts
+- Signed integers, unsigned integers, floats, doubles, strings, and booleans
+- Decimal and prefixed integer input: decimal, `0x`, `0b`, and `0o`
 - Fixed-size and borrowed string destinations
-- Integer, unsigned integer, float, and double conversion
-- Nested subcommands and argument extensions
-- Default values and custom value verifiers
-- Configurable allocators and ANSI-free terminal output
+- Default values
+- Custom value verification callbacks
+- Nested subcommands and reusable argument-list extensions
+- Generated usage and help output
+- Configurable help and version triggers
+- Custom allocators and allocator userdata
+- Windows command-line parsing in addition to Unix `argv` parsing
+- ANSI output that can be disabled at build time
+- Static library build and generated amalgamated header support
+
+## Requirements
+
+- C11 compiler
+- CMake 3.10 or newer
 
 ## Build
 
@@ -26,13 +40,25 @@ cmake --build build
 ctest --test-dir build
 ```
 
-Include the public header:
+Useful CMake options:
 
-```c
-#include <aparse/aparse.h>
+```sh
+cmake -S . -B build \
+  -DAPARSE_BUILD_TESTS=ON \
+  -DAPARSE_BUILD_EXAMPLES=ON \
+  -DAPARSE_BUILD_WITH_ASAN=ON \
+  -DAPARSE_NO_ANSI_ESCAPE=ON
 ```
 
-## Quick example
+To build the library with CMake:
+
+```sh
+cmake --build build
+```
+
+## Quick start
+
+Include the public header:
 
 ```c
 #include <stdbool>
@@ -41,14 +67,19 @@ Include the public header:
 int main(int argc, char **argv)
 {
     bool verbose = false;
+    const char *name = NULL;
+
     const aparse_argument_t args[] = {
         APARSE_EZ_FLAG("-q", "--verbose", &verbose,
-                       "enable verbose output")
+                       "enable verbose output"),
+        APARSE_EZ_STRING("-n", "--name", &name,
+                         "name to use")
     };
 
     aparse_result_t result = {0};
     aparse_error_t status = aparse_parse_from_argv(
-        argc, argv, args, sizeof(args) / sizeof(args[0]),
+        argc, argv, args,
+        sizeof(args) / sizeof(args[0]),
         &aparse_default_config, &result);
 
     if(status == APARSE_ERR_OK)
@@ -57,7 +88,23 @@ int main(int argc, char **argv)
     }
     else if(status == APARSE_ERR_USER)
     {
-        aparse_print_error(&result);
+        if(result.user_error == APARSE_UERR_HELP)
+        {
+            aparse_print_usage(&result);
+            aparse_print_help(&result);
+        }
+        else if(result.user_error == APARSE_UERR_VERSION)
+        {
+            aparse_print_usage(&result);
+        }
+        else
+        {
+            aparse_print_error(&result);
+        }
+    }
+    else
+    {
+        /* API, specification, allocation, or internal failure. */
     }
 
     aparse_destroy_result(&result, &aparse_default_config);
@@ -65,10 +112,246 @@ int main(int argc, char **argv)
 }
 ```
 
-For complete API details, see [DOCS.md](./DOCS.md).
+`argv[0]` is the executable name. Parsing begins at `argv[1]`.
 
-A fuller runnable example is available in [example/example.c](./example/example.c).
+## Argument types
 
-## License
+EZ macros provide convenient definitions for the most common cases:
 
-See [LICENSE](./LICENSE).
+| Macro | Purpose |
+|---|---|
+| `APARSE_EZ_FLAG` | Set a `bool` to `true` |
+| `APARSE_EZ_FLAG_FALSE` | Set a `bool` to `false` |
+| `APARSE_EZ_COUNT` | Increment a signed integer each time a flag occurs |
+| `APARSE_EZ_COUNT_UINT` | Increment an unsigned integer each time a flag occurs |
+| `APARSE_EZ_STRING` | Store a borrowed `const char *` option value |
+| `APARSE_EZ_INT` | Store a signed integer option value |
+| `APARSE_EZ_UINT` | Store an unsigned integer option value |
+| `APARSE_EZ_FLOAT` | Store a `float` option value |
+| `APARSE_EZ_DOUBLE` | Store a `double` option value |
+| `APARSE_EZ_POSITIONAL_STRING` | Store a borrowed positional string |
+| `APARSE_EZ_POSITIONAL_INT` | Store a signed positional integer |
+| `APARSE_EZ_POSITIONAL_UINT` | Store an unsigned positional integer |
+| `APARSE_EZ_POSITIONAL_FLOAT` | Store a positional `float` |
+| `APARSE_EZ_POSITIONAL_DOUBLE` | Store a positional `double` |
+| `APARSE_EZ_SUBPARSERS` | Add a subcommand selector |
+| `APARSE_EZ_SUBPARSER` | Add a subcommand and its arguments |
+| `APARSE_EZ_EXTENSION` | Insert another argument array into the current scope |
+
+The generic macros expose every public argument field:
+
+- `APARSE_EZ_OPTION(...)`
+- `APARSE_EZ_POSITIONAL(...)`
+
+Use designated initializers for defaults, verification, terminators, and array destinations.
+
+## Values and destinations
+
+String destinations can be either borrowed or fixed-size:
+
+- Pass `APARSE_STRING_UNBOUNDED` (zero) with `const char **` or `char **` storage to borrow the input string.
+- Pass `sizeof(buffer)` to copy a string into a fixed `char[]` buffer.
+
+Integer destinations use 1-, 2-, 4-, or 8-byte storage. Floats and doubles use the corresponding C types.
+
+Repeated values and values with a non-`NONE` nargs policy use `aparse_array_t *` destinations:
+
+```c
+aparse_array_t names = {0};
+
+const aparse_argument_t args[] = {
+    {
+        .kind = APARSE_ARGUMENT_OPTION,
+        .type = APARSE_TYPE_STRING,
+        .action = APARSE_ACTION_APPEND,
+        .longopt = "--name",
+        .out_val = &names,
+        .help = "repeatable name"
+    }
+};
+```
+
+Release parser-owned array storage with `aparse_destroy_array()` or `aparse_destroy_result()` using the same allocator configuration.
+
+## Number of values
+
+Use `APARSE_NARGS(mode, count)` for options and positionals:
+
+| Mode | Behavior |
+|---|---|
+| `APARSE_NARGS_NONE` | One value; flags consume no values |
+| `EXACT, count` | Require exactly `count` values |
+| `MINIMUM, count` | Require at least `count` values and consume consecutive values |
+| `MAXIMUM, count` | Consume at most `count` values |
+| `UNTIL, count` | Require at least `count` values and stop at a terminator |
+
+The generic `UNTIL` policy consumes the terminator token but does not store it:
+
+```c
+{
+    .kind = APARSE_ARGUMENT_OPTION,
+    .type = APARSE_TYPE_STRING,
+    .action = APARSE_ACTION_APPEND,
+    .longopt = "--list",
+    .out_val = &values,
+    .nargs = APARSE_NARGS(APARSE_NARGS_UNTIL, 1),
+    .terminator = "--end"
+}
+```
+
+## Defaults and verification
+
+Defaults are applied to untouched arguments at the end of successful scope parsing. `APARSE_PTR(type, value)` creates a compound-literal pointer suitable for a static or stack argument array:
+
+```c
+{
+    .kind = APARSE_ARGUMENT_OPTION,
+    .type = APARSE_TYPE_UINT,
+    .shortopt = "-j",
+    .longopt = "--jobs",
+    .out_val = &jobs,
+    .size = sizeof(jobs),
+    .default_val = APARSE_PTR(uint32_t, 1)
+}
+```
+
+A verification callback can reject a converted value:
+
+```c
+static const char *verify_mode(
+    void *userdata,
+    const aparse_argument_t *argument,
+    const void *value)
+{
+    (void)userdata;
+    (void)argument;
+
+    return *(const int *)value >= 0
+        ? NULL
+        : "mode must not be negative";
+}
+
+/* Set .verify = { .verify_fn = verify_mode } on an argument. */
+```
+
+Verification failure is reported through `APARSE_UERR_VERIFICATION`, and `result.verification_error` receives the callback's diagnostic string.
+
+## Subcommands
+
+Arguments can be organized into nested command scopes:
+
+```c
+static const aparse_argument_t run_args[] = {
+    APARSE_EZ_FLAG("-f", "--force", &force,
+                   "force the operation")
+};
+
+static const aparse_argument_t commands[] = {
+    APARSE_EZ_SUBPARSER("run", "run an operation", run_args)
+};
+
+static const aparse_argument_t args[] = {
+    APARSE_EZ_SUBPARSERS("COMMAND", commands)
+};
+```
+
+Selected subcommands are available in `aparse_result_t.subcommand_root.children`. Each subcommand node contains the selected argument definition and recursively selected child nodes.
+
+`APARSE_EZ_EXTENSION(...)` splices an argument array into the enclosing scope; it does not create a subcommand boundary.
+
+## Parsing APIs
+
+### Parse `argv`
+
+```c
+aparse_error_t aparse_parse_from_argv(
+    int argc,
+    char *const *argv,
+    const aparse_argument_t *args,
+    size_t args_count,
+    const aparse_config_t *config,
+    aparse_result_t *result);
+```
+
+### Parse a Windows command line
+
+```c
+aparse_error_t aparse_parse_from_win32_cmdline(
+    const char *cmdline,
+    size_t cmdline_len,
+    const aparse_argument_t *args,
+    size_t args_count,
+    const aparse_config_t *config,
+    aparse_result_t *result);
+```
+
+The Windows parser supports quoted arguments and backslash rules used for Windows-style command lines.
+
+## Configuration
+
+`aparse_default_config` provides:
+
+- `malloc`, `realloc`, and `free`
+- Help: `-h` and `--help`
+- Version: `-v` and `--version`
+
+A custom `aparse_config_t` can set its own help and version spellings, allocator callbacks, and allocator userdata. The `realloc` and `free` callbacks are required. When `malloc` is omitted, allocation falls back to `realloc(userdata, NULL, size)`.
+
+Set a trigger member to `NULL` to disable that help or version spelling.
+
+## Status and diagnostics
+
+Parsing has two layers of status:
+
+- `aparse_error_t` describes API, allocation, specification, or internal outcomes.
+- `aparse_user_error_t`, stored in `result.user_error`, describes command-line and control-flow outcomes.
+
+Notable user outcomes include:
+
+- `APARSE_UERR_HELP`
+- `APARSE_UERR_VERSION`
+- `APARSE_UERR_MISSING_VALUE`
+- `APARSE_UERR_INVALID_VALUE`
+- `APARSE_UERR_VALUE_OVERFLOW`
+- `APARSE_UERR_VALUE_UNDERFLOW`
+- `APARSE_UERR_VERIFICATION`
+- `APARSE_UERR_UNEXPECTED_ARGUMENT`
+- `APARSE_UERR_MISSING_POSITIONAL`
+- `APARSE_UERR_UNKNOWN_COMMAND`
+
+Use:
+
+```c
+aparse_strerror(status);
+aparse_user_strerror(result.user_error);
+```
+
+Output functions are available for formatted diagnostics:
+
+```c
+aparse_print_usage(&result);
+aparse_print_error(&result);
+aparse_print_help(&result);
+```
+
+Output goes to stderr by default. Build with `APARSE_PRINT_TO_STDOUT` to send parser output to stdout, or `APARSE_NO_ANSI_ESCAPE` to disable ANSI escape sequences.
+
+## Lifetime and cleanup
+
+Argument definitions and input strings are borrowed. They must remain valid while parsing and while the result is inspected.
+
+Initialize a result with `{0}` and destroy it after use:
+
+```c
+aparse_result_t result = {0};
+/* parse */
+aparse_destroy_result(&result, &aparse_default_config);
+```
+
+Pass the same allocator configuration used for parsing to `aparse_destroy_result()`. The result remains safe to inspect until it is destroyed.
+
+## Example
+
+A full runnable example is available in [`example/example.c`](example/example.c).
+
+API reference and detailed behavior are documented in [`DOCS.md`](DOCS.md).

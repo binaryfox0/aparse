@@ -1,5 +1,7 @@
 # aparse documentation
 
+[English](DOCS.md) · [Tiếng Việt](DOCS.vi.md)
+
 The following reference documents the public API and supported parser behavior.
 
 ## Build
