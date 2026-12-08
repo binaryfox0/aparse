@@ -95,6 +95,6 @@ if(APARSE_BUILD_EXAMPLES)
     add_subdirectory(example)
 endif()
 
-if(AVDEC_BUILD_TESTS)
+if(APARSE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
