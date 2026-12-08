@@ -3,185 +3,198 @@
 import argparse
 from pathlib import Path
 import re
-from typing import TextIO
-from datetime import UTC, datetime
 import subprocess
+import sys
+from typing import Iterable, TextIO
 
+REPO_DIR = Path(__file__).resolve().parent.parent
+HEADER_DIR = REPO_DIR / "include"
+SOURCE_DIR = REPO_DIR / "src"
+PUBLIC_HEADER = HEADER_DIR / "aparse" / "aparse.h"
+LICENSE_FILE = REPO_DIR / "LICENSE"
+IMPLEMENTATION_MACRO = "APARSE_IMPLEMENTATION"
 BANNER_WIDTH = 75
 
-MIT_LICENSE = f"""MIT License
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+GUARD_RE = re.compile(r"#\s*ifndef\s+([A-Za-z_]\w*)")
+DEFINE_RE = re.compile(r"#\s*define\s+([A-Za-z_]\w*)(?:\s+.*)?")
 
-Copyright (c) {datetime.now(UTC).year} binaryfox0
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+class AmalgamationError(Exception):
+    """An input file cannot be represented in the generated header."""
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-"""
-
-HEADER_GUARD = "APARSE_H"
-HEADER_IMPLEMENTATION = "APARSE_IMPLEMENTATION"
-
-REPO_DIR = (Path(__file__).resolve().parent / "..").resolve()
-HEADER_DIR = REPO_DIR / "include"
-HEADER_ENTRY = "aparse.h"
-SOURCE_DIR = REPO_DIR / "src"
-SOURCES = [
-    "aparse.c",
-    "aparse_parse.c",
-    "aparse_help.c",
-    "aparse_list.c",
-]
-
-def get_git_commit():
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=True,
-        )
-        return result.stdout.strip()
-    except subprocess.CalledProcessError:
-        return "unknown"
-
-def append_banner(dest, content):
-    content_len = len(content)
-    pad_total = BANNER_WIDTH - len("/*  */") - content_len
-    left = max(pad_total // 2, 0)
-    right = max(pad_total - left, 0)
-    dest.write(f"/* {'-' * left}{content}{'-' * right} */\n\n")
-
-def resolve_project_include(including_path: Path, include_name: str):
-    for candidate in (
-            including_path.parent / include_name,
-            HEADER_DIR / include_name,
-            SOURCE_DIR / include_name):
+def resolve_project_include(including_path: Path, include_name: str) -> Path | None:
+    include_path = Path(include_name)
+    candidates = (
+        including_path.parent / include_path,
+        HEADER_DIR / include_path,
+        SOURCE_DIR / include_path,
+    )
+    for candidate in candidates:
         if candidate.is_file():
             return candidate.resolve()
     return None
 
-def project_includes(path: Path):
-    in_comment = False
-    with path.open("r", encoding="utf-8") as source:
-        for line in source:
-            stripped = line.strip()
-            if in_comment:
-                if "*/" in stripped:
-                    in_comment = False
-                continue
-            if stripped.startswith("/*"):
-                if "*/" not in stripped:
-                    in_comment = True
-                continue
-            match = re.match(r"#\s*include\s*[<\"]([^>\"]+)[>\"]", stripped)
-            if not match:
-                continue
-            included = resolve_project_include(path, match.group(1))
-            if included:
-                yield included
 
-def collect_headers(include_dir: Path, entry):
-    ordered = []
-    visited = set()
+def iter_project_includes(path: Path) -> Iterable[Path]:
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        match = INCLUDE_RE.match(line)
+        if match is None:
+            continue
 
-    def visit(path: Path):
+        include_name = match.group(2)
+        included = resolve_project_include(path, include_name)
+        if included is not None:
+            yield included
+        elif match.group(1) == '"':
+            raise AmalgamationError(
+                f"{path.relative_to(REPO_DIR)}:{line_number}: "
+                f"quoted include {include_name!r} could not be found"
+            )
+
+
+def collect_headers(entries: Iterable[Path]) -> list[Path]:
+    ordered: list[Path] = []
+    visited: set[Path] = set()
+
+    def visit(path: Path) -> None:
         path = path.resolve()
         if path in visited:
             return
         visited.add(path)
-        for dependency in project_includes(path):
-            visit(dependency)
+        for dependency in iter_project_includes(path):
+            if dependency.suffix == ".h":
+                visit(dependency)
         ordered.append(path)
 
-    visit(include_dir / entry)
+    for entry in entries:
+        visit(entry)
     return ordered
 
-def strip_leading_comment(lines):
-    start = next((i for i, line in enumerate(lines) if line.strip()), None)
-    if start is None or not lines[start].lstrip().startswith("/*"):
-        return lines
-    end = next((i for i in range(start, len(lines)) if "*/" in lines[i]), None)
-    if end is None:
-        return lines
-    return lines[:start] + lines[end + 1:]
 
-def strip_outer_guard(lines):
-    meaningful = [i for i, line in enumerate(lines) if line.strip()]
+def outer_guard(lines: list[str]) -> tuple[int, int] | None:
+    meaningful = [index for index, line in enumerate(lines) if line.strip()]
     if len(meaningful) < 3:
-        return lines
+        return None
 
-    first, second = meaningful[:2]
-    guard = re.fullmatch(r"#\s*ifndef\s+(\w+)", lines[first].strip())
-    define = re.fullmatch(r"#\s*define\s+(\w+)(?:\s+.*)?", lines[second].strip())
-    if not guard or not define or guard.group(1) != define.group(1):
-        return lines
+    first, second, last = meaningful[0], meaningful[1], meaningful[-1]
+    guard_match = GUARD_RE.fullmatch(lines[first].strip())
+    define_match = DEFINE_RE.fullmatch(lines[second].strip())
+    if guard_match is None or define_match is None:
+        return None
+    if guard_match.group(1) != define_match.group(1):
+        return None
+    if not re.match(r"#\s*endif\b", lines[last].strip()):
+        return None
+    return first, second, last
 
-    lines[first] = ""
-    lines[second] = ""
-    last = meaningful[-1]
-    if re.match(r"#\s*endif\b", lines[last].strip()):
-        lines[last] = ""
-    return lines
 
-def emit_implementation(dest: TextIO, path: Path):
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    lines = strip_outer_guard(strip_leading_comment(lines))
+def strip_file_wrapper(lines: list[str]) -> list[str]:
+    result = list(lines)
+    first_content = next((i for i, line in enumerate(result) if line.strip()), None)
+    if first_content is not None and result[first_content].lstrip().startswith("/*"):
+        comment_end = next(
+            (i for i in range(first_content, len(result)) if "*/" in result[i]),
+            None,
+        )
+        if comment_end is not None:
+            del result[first_content:comment_end + 1]
 
+    guard = outer_guard(result)
+    if guard is not None:
+        first, second, last = guard
+        result[first] = "\n" if result[first].endswith("\n") else ""
+        result[second] = "\n" if result[second].endswith("\n") else ""
+        result[last] = "\n" if result[last].endswith("\n") else ""
+    return result
+
+
+def emit_file(dest: TextIO, path: Path) -> None:
+    lines = strip_file_wrapper(path.read_text(encoding="utf-8").splitlines(keepends=True))
     for line in lines:
-        stripped = line.strip()
-        match = re.match(r"#\s*include\s*[<\"]([^>\"]+)[>\"]", stripped)
-        if match and resolve_project_include(path, match.group(1)):
+        match = INCLUDE_RE.match(line)
+        if match is not None and resolve_project_include(path, match.group(2)) is not None:
             continue
         dest.write(line)
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-            "-o", "--output", 
-            type=str, default="aparse.h", 
-            help="Path to amalgamation header")
-    args = parser.parse_args()
 
-    header_queue = collect_headers(HEADER_DIR, HEADER_ENTRY)
-    source_queue = [SOURCE_DIR / "aparse_internal.h"] + [
-        SOURCE_DIR / fname for fname in SOURCES
+def source_commit() -> str:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO_DIR,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return result.stdout.strip()
+
+
+def write_banner(dest: TextIO, text: str) -> None:
+    inner_width = max(BANNER_WIDTH - len("/*  */") - len(text), 0)
+    left = inner_width // 2
+    right = inner_width - left
+    dest.write(f"/* {'-' * left}{text}{'-' * right} */\n\n")
+
+
+def write_amalgamation(output: Path) -> None:
+    if not PUBLIC_HEADER.is_file():
+        raise AmalgamationError(f"public header not found: {PUBLIC_HEADER}")
+    if not LICENSE_FILE.is_file():
+        raise AmalgamationError(f"license file not found: {LICENSE_FILE}")
+
+    sources = sorted(SOURCE_DIR.glob("*.c"))
+    if not sources:
+        raise AmalgamationError(f"no C source files found in {SOURCE_DIR}")
+
+    private_headers = [
+        path for path in collect_headers(sources)
+        if path.suffix == ".h" and path != PUBLIC_HEADER.resolve()
     ]
+    output.parent.mkdir(parents=True, exist_ok=True)
 
-    with Path(args.output).open("w", encoding="utf-8") as dest:
+    license_text = LICENSE_FILE.read_text(encoding="utf-8").strip()
+    with output.open("w", encoding="utf-8", newline="\n") as dest:
         dest.write("/*\n")
-        dest.write(MIT_LICENSE)
-        dest.write("*/\n\n")
+        dest.write(license_text)
+        dest.write("\n*/\n\n")
+        dest.write(f"/* Source commit: {source_commit()} */\n\n")
+        dest.write("#ifndef APARSE_H\n#define APARSE_H\n\n")
+        emit_file(dest, PUBLIC_HEADER)
 
-        dest.write(f"/* Source commit: {get_git_commit()} */\n\n")
+        dest.write(f"\n#ifdef {IMPLEMENTATION_MACRO}\n\n")
+        for path in private_headers:
+            write_banner(dest, f"{path.relative_to(REPO_DIR)}")
+            emit_file(dest, path)
+        for path in sources:
+            write_banner(dest, f"{path.relative_to(REPO_DIR)}")
+            emit_file(dest, path)
+        dest.write(f"\n#endif /* {IMPLEMENTATION_MACRO} */\n")
+        dest.write("\n#endif /* APARSE_H */\n")
 
-        dest.write(f"#ifndef {HEADER_GUARD}\n")
-        dest.write(f"#define {HEADER_GUARD}\n\n")
 
-        for path in header_queue:
-            emit_implementation(dest, path)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate a single-header distribution of the aparse library."
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=Path("aparse.h"),
+        help="output header path (default: ./aparse.h)",
+    )
+    args = parser.parse_args(argv)
 
-        dest.write("\n\n")       
-        dest.write(f"#ifdef {HEADER_IMPLEMENTATION}\n\n")
-        
-        for path in source_queue:
-            append_banner(dest, f"{path} BEGIN")
-            emit_implementation(dest, path)
-            append_banner(dest, f"{path} END")
+    try:
+        write_amalgamation(args.output)
+    except (AmalgamationError, OSError) as error:
+        parser.error(str(error))
+    return 0
 
-        dest.write(f"\n#endif /* {HEADER_IMPLEMENTATION} */\n")
-        dest.write(f"#endif /* {HEADER_GUARD} */\n")
+
+if __name__ == "__main__":
+    sys.exit(main())
