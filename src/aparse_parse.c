@@ -730,7 +730,7 @@ aparse_error_t aparse_parse_from_argv(
             &result->subcommand_root, config, &persistent, result);
 }
 
-static void aparse__parse_win32_cmdline(
+void aparse__parse_win32_cmdline(
         const char *cmdstart,
         char **argv,
         char *args,

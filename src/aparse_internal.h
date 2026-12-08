@@ -122,6 +122,12 @@ typedef struct
 bool aparse__config_is_valid(const aparse_config_t *config);
 const char *aparse__positional_name(const aparse_argument_t *arg);
 bool aparse__arg_is_array(const aparse_argument_t *arg);
+void aparse__parse_win32_cmdline(
+    const char *cmdstart,
+    char **argv,
+    char *args,
+    size_t *argument_count,
+    size_t *character_count);
 void aparse__log_prefix(const char *source, const char *type);
 APARSE__PRINTF(3, 4) void aparse__log(
         const char *source,
