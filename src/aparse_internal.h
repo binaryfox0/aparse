@@ -82,7 +82,6 @@
 
 #define APARSE__PROGRAM_NAME_MAX 256
 #define APARSE__DEFAULT_HELP_POSITION 24
-#define APARSE__SPACE_PER_INDENT 2
 
 #define APARSE__CONST_CAST(type, x) ((type)(uintptr_t)(x))
 #define APARSE__MAX(a, b) ((a) > (b) ? (a) : (b))

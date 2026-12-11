@@ -37,17 +37,11 @@
 
 #define APARSE__ARG(x) ((const aparse_argument_t *)(uintptr_t)(x))
 
-typedef enum
-{
-    APARSE__SPECIAL_ACTION_HELP = 1,
-    APARSE__SPECIAL_ACTION_VERSION
-} aparse__special_action_t;
-
 static APARSE__INLINE bool aparse__arg_is_special(
         const aparse_argument_t *arg)
 {
-    return arg == APARSE__ARG(APARSE__SPECIAL_ACTION_HELP) ||
-           arg == APARSE__ARG(APARSE__SPECIAL_ACTION_VERSION);
+    uintptr_t value = (uintptr_t)arg;
+    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
 }
 
 static APARSE__INLINE bool aparse__arg_is_positional(
@@ -181,18 +175,15 @@ static aparse__matched_argument_t aparse__match_arg(
     if(!scope || !carg || !config)
         return matched;
 
-    if(aparse__match_arg_single(
-                config->help.shortopt, config->help.longopt, carg, false))
+    for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
     {
-        matched.arg = APARSE__ARG(APARSE__SPECIAL_ACTION_HELP);
-        return matched;
-    }
-
-    if(aparse__match_arg_single(
-                config->version.shortopt, config->version.longopt, carg, false))
-    {
-        matched.arg = APARSE__ARG(APARSE__SPECIAL_ACTION_VERSION);
-        return matched;
+        const aparse_builtin_action_t *builtin = &config->builtin_actions[i];
+        if(aparse__match_arg_single(
+                    builtin->shortopt, builtin->longopt, carg, false))
+        {
+            matched.arg = APARSE__ARG((uintptr_t)(i + 1));
+            return matched;
+        }
     }
 
     matched = aparse__match_arg_impl(
@@ -590,9 +581,8 @@ static aparse_error_t aparse__parse_recursive(
         {
             const aparse_stack_frame_t *top = &persistent->stack[persistent->depth - 1];
 
-            result->user_error = arg == 
-                APARSE__ARG(APARSE__SPECIAL_ACTION_HELP) ?
-                    APARSE_UERR_HELP : APARSE_UERR_VERSION;
+            result->user_error = APARSE_UERR_BUILTIN_ACTION;
+            result->builtin_action = (aparse_builtin_action_kind_t)((uintptr_t)arg - 1);
             result->arg = top->args;
             result->arg_count = top->args_count;
             memcpy(result->stack, persistent->stack, 

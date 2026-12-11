@@ -27,12 +27,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define APARSE__SPACE_PER_INDENT 2
 
 void *aparse__malloc(
         const aparse_config_t *config, 
         const size_t size)
 {
-    const aparse_alloc_t *alloc = &config->alloc;
+    const avdec_alloc_t *alloc = &config->alloc;
     return alloc->malloc ? alloc->malloc(alloc->userdata, size) :
         (alloc->realloc ? alloc->realloc(alloc->userdata, NULL, size) : NULL);
 }
@@ -42,7 +43,7 @@ void *aparse__realloc(
         void *ptr, 
         const size_t size)
 {
-    const aparse_alloc_t *alloc = &config->alloc;
+    const avdec_alloc_t *alloc = &config->alloc;
     return alloc->realloc ? alloc->realloc(alloc->userdata, ptr, size) : NULL;
 }
 
@@ -50,7 +51,7 @@ void aparse__free(
         const aparse_config_t *config, 
         void *ptr)
 {
-    const aparse_alloc_t *alloc = &config->alloc;
+    const avdec_alloc_t *alloc = &config->alloc;
     if(alloc->free)
         alloc->free(alloc->userdata, ptr);
 }
@@ -79,10 +80,13 @@ const aparse_config_t aparse_default_config =
     .alloc.malloc = aparse__default_malloc,
     .alloc.realloc = aparse__default_realloc,
     .alloc.free = aparse__default_free,
-    .help.shortopt = "-h",
-    .help.longopt = "--help",
-    .version.shortopt = "-v",
-    .version.longopt = "--version"
+    .builtin_actions[APARSE_BUILTIN_ACTION_HELP].shortopt = "-h",
+    .builtin_actions[APARSE_BUILTIN_ACTION_HELP].longopt = "--help",
+    .builtin_actions[APARSE_BUILTIN_ACTION_HELP].help = "show this help message and exit",
+    .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].shortopt = "-v",
+    .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].longopt = "--version",
+    .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].help = "show program's version number and exit",
+    .space_per_indent = APARSE__SPACE_PER_INDENT
 };
 
 /* ========================================================================= */
@@ -121,8 +125,7 @@ const char *aparse_user_strerror(const aparse_user_error_t err)
     static const char *const strings[APARSE__UERR_COUNT] =
     {
         [APARSE_UERR_OK]                  = "success",
-        [APARSE_UERR_HELP]                = "user requested help output",
-        [APARSE_UERR_VERSION]             = "user requested version output",
+        [APARSE_UERR_BUILTIN_ACTION]      = "a builtin action was triggered",
         [APARSE_UERR_MISSING_VALUE]       = "option value was not provided",
         [APARSE_UERR_INVALID_VALUE]       = "option value is invalid",
         [APARSE_UERR_VALUE_OVERFLOW]      = "option value exceeds the maximum representable value",

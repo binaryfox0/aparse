@@ -520,8 +520,8 @@ int main(int argc, char **argv)
     const aparse_subcommand_node_t *selected = NULL;
 
     /* argparse action="version". The library reports VERSION; the app prints. */
-    config.version.shortopt = NULL;
-    config.version.longopt = "--version";
+    config.builtin_actions[APARSE_BUILTIN_ACTION_VERSION].shortopt = NULL;
+    config.builtin_actions[APARSE_BUILTIN_ACTION_VERSION].longopt = "--version";
 
     /* argparse options not currently exposed by the aparse API:
      * - allow_abbrev: no configuration switch (this example expects exact matches).
@@ -536,15 +536,19 @@ int main(int argc, char **argv)
         args, ARRSZ(args),
         &config, &result);
 
-    if(rc == APARSE_ERR_USER && result.user_error == APARSE_UERR_HELP)
+    if(rc == APARSE_ERR_USER && 
+            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
+            result.builtin_action == APARSE_BUILTIN_ACTION_HELP)
     {
         aparse_print_usage(&result);
         fputc('\n', stderr);
         print_help_description(&result, args, build_args);
         fputc('\n', stderr);
-        aparse_print_help(&result);
+        aparse_print_help(&result, &config);
     }
-    else if(rc == APARSE_ERR_USER && result.user_error == APARSE_UERR_VERSION)
+    else if(rc == APARSE_ERR_USER &&
+            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
+            result.builtin_action == APARSE_BUILTIN_ACTION_VERSION)
     {
         puts("aparse-demo 1.0.0");
     }

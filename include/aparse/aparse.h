@@ -112,7 +112,7 @@ typedef struct
     aparse_realloc_fn realloc;
     aparse_free_fn free;
     void *userdata;
-} aparse_alloc_t;
+} avdec_alloc_t;
 
 /* Resizable storage used by APPEND and every non-NONE nargs mode. data holds
  * size elements with capacity slots. Unbounded strings use borrowed const char *
@@ -421,12 +421,21 @@ struct aparse_argument
  * Parser configuration
  * ========================================================================= */
 
+typedef enum
+{
+    APARSE_BUILTIN_ACTION_HELP,
+    APARSE_BUILTIN_ACTION_VERSION,
+    APARSE_BUILTIN_ACTION_COMPLETION,
+    APARSE_BUILTIN_ACTION_COUNT
+} aparse_builtin_action_kind_t;
+
 /* One literal short and/or long trigger spelling. */
 typedef struct
 {
     const char *shortopt;
     const char *longopt;
-} aparse_action_trigger_t;
+    const char *help;
+} aparse_builtin_action_t;
 
 /* Parser allocator and reserved help/version spellings. Parsing requires a
  * non-NULL config with realloc and free callbacks; malloc is optional. NULL
@@ -435,9 +444,9 @@ typedef struct
  * allocations made through this config have been released. */
 typedef struct
 {
-    aparse_alloc_t alloc;
-    aparse_action_trigger_t help;
-    aparse_action_trigger_t version;
+    avdec_alloc_t alloc;
+    aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
+    int space_per_indent;
 } aparse_config_t;
 
 extern const aparse_config_t aparse_default_config;
@@ -453,8 +462,7 @@ typedef enum
 {
     APARSE_UERR_OK, /* No user-level condition occurred. */
 
-    APARSE_UERR_HELP, /* A configured help trigger matched; parsing stopped. */
-    APARSE_UERR_VERSION, /* A configured version trigger matched; parsing stopped. */
+    APARSE_UERR_BUILTIN_ACTION, /* A configured builtin trigger (help, version, etc) matched; parsing stopped. */
 
     APARSE_UERR_MISSING_VALUE, /* An option/nargs argument lacked required values. */
     APARSE_UERR_INVALID_VALUE, /* A token could not be converted to its declared type. */
@@ -557,6 +565,7 @@ typedef struct
     /* Scope chain, populated for help/version requests. */
     aparse_stack_frame_t stack[APARSE_MAX_DEPTH];
     size_t stack_frame_count;
+    aparse_builtin_action_kind_t builtin_action;
 
     aparse_array_t strings;
 
@@ -649,7 +658,8 @@ void aparse_print_error(
 /* Print help for result->arg/result->arg_count when that context is present,
  * using the same configured output stream as usage output. */
 void aparse_print_help(
-        const aparse_result_t *result);
+        const aparse_result_t *result,
+        const aparse_config_t *config);
 
 
 /* =========================================================================
