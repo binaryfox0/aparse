@@ -23,13 +23,14 @@ Thêm public header:
 ## Bắt đầu nhanh
 
 ```c
-#include <stdbool>
-#include <stdio>
+#include <stdbool.h>
+#include <stdio.h>
 #include <aparse/aparse.h>
 
 int main(int argc, char **argv)
 {
     bool verbose = false;
+    int exit_code = 0;
 
     const aparse_argument_t args[] = {
         APARSE_EZ_FLAG("-q", "--verbose", &verbose,
@@ -41,22 +42,49 @@ int main(int argc, char **argv)
         argc, argv, args, sizeof(args) / sizeof(args[0]),
         &aparse_default_config, &result);
 
-    if(status == APARSE_ERR_USER && result.user_error == APARSE_UERR_HELP)
+    if(status == APARSE_ERR_OK)
     {
-        aparse_print_usage(&result);
-        aparse_print_help(&result);
+        /* Phân tích thành công. */
     }
     else if(status == APARSE_ERR_USER)
     {
-        aparse_print_error(&result);
+        if(result.user_error == APARSE_UERR_BUILTIN_ACTION)
+        {
+            switch(result.builtin_action)
+            {
+                case APARSE_BUILTIN_ACTION_HELP:
+                    aparse_print_usage(&result);
+                    aparse_print_help(&result, &aparse_default_config);
+                    break;
+
+                case APARSE_BUILTIN_ACTION_VERSION:
+                    /* In thông tin phiên bản riêng của ứng dụng. */
+                    break;
+
+                case APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT:
+                    aparse_print_completion_script(&result);
+                    break;
+
+                default:
+                    aparse_print_error(&result);
+                    exit_code = 1;
+                    break;
+            }
+        }
+        else
+        {
+            aparse_print_error(&result);
+            exit_code = 1;
+        }
     }
-    else if(status != APARSE_ERR_OK)
+    else
     {
         fprintf(stderr, "aparse: %s\n", aparse_strerror(status));
+        exit_code = 1;
     }
 
     aparse_destroy_result(&result, &aparse_default_config);
-    return status == APARSE_ERR_OK ? 0 : 1;
+    return exit_code;
 }
 ```
 
@@ -67,6 +95,7 @@ Cấu hình parser mặc định cung cấp:
 - Bộ cấp phát: `malloc`, `realloc` và `free`
 - Help: `-h` và `--help`
 - Version: `-v` và `--version`
+- Script completion: `--completion-script SHELL` (Bash)
 
 Cấu hình tùy chỉnh bắt buộc cung cấp `realloc` và `free`. `malloc` là tùy chọn; khi bỏ qua, việc cấp phát dùng `realloc(userdata, NULL, size)`.
 
@@ -189,6 +218,89 @@ Subcommand đã chọn được lưu trong `aparse_result_t.subcommand_root.chil
 
 Mục `APARSE_ARGUMENT_EXTENSION` trải `children` vào scope hiện tại. Nó không tạo ranh giới subcommand.
 
+## Hoàn tất lệnh (Shell completion)
+
+Một tham số có thể tạo danh sách giá trị gợi ý động thông qua `completion_fn`.
+Callback nhận cùng `verify.userdata` được dùng bởi `verify_fn`, định nghĩa tham
+số, tiền tố hiện tại và callback phát candidate:
+
+```c
+#include <aparse/aparse.h>
+
+typedef struct
+{
+    const char *const *values;
+    size_t count;
+} format_set_t;
+
+static const char *const formats[] = {"json", "yaml"};
+static char *format = NULL;
+static format_set_t format_set = {
+    formats, sizeof(formats) / sizeof(formats[0])
+};
+
+static bool complete_formats(
+    void *userdata,
+    const aparse_argument_t *arg,
+    const char *prefix,
+    aparse_completion_emit_fn emit,
+    void *emit_userdata)
+{
+    const format_set_t *set = userdata;
+
+    (void)arg;
+    (void)prefix;
+
+    for(size_t i = 0; i < set->count; i++)
+    {
+        if(!emit(emit_userdata, set->values[i]))
+            return false;
+    }
+
+    return true;
+}
+
+static const aparse_argument_t args[] = {
+    {
+        .kind = APARSE_ARGUMENT_OPTION,
+        .type = APARSE_TYPE_STRING,
+        .longopt = "--format",
+        .out_val = &format,
+        .size = APARSE_STRING_UNBOUNDED,
+        .verify = { .userdata = &format_set },
+        .completion_fn = complete_formats
+    }
+};
+```
+
+Callback phát các chuỗi candidate hoàn chỉnh; aparse lọc chúng theo tiền tố
+hiện tại và ghi các candidate được phân tách bằng NUL vào `stdout`. Trả về
+`false` nếu quá trình tạo candidate thất bại. Callback nhận `verify.userdata`
+kể cả khi `verify_fn` là NULL, nhờ đó có thể dùng chung một ngữ cảnh ứng dụng
+cho xác thực và completion. Với cú pháp `--option=value`, callback chỉ nhận
+phần giá trị làm tiền tố; emitter sẽ khôi phục cách viết option trong candidate.
+
+Để tạo candidate cho shell, hãy phân tích các từ hoàn chỉnh đứng trước từ đang
+được hoàn tất, sau đó gọi `aparse_print_completion(&result, prefix, config)`.
+Trường `stack` của result lưu chuỗi scope lệnh đã chọn từ gốc đến sâu nhất, kể
+cả khi quá trình phân tích kết thúc bằng lỗi thiếu positional hoặc giá trị của
+option. Completion tìm các option và subcommand từ những định nghĩa này, đồng
+thời đệ quy trải phẳng các mục `APARSE_ARGUMENT_EXTENSION`.
+
+Action tích hợp `--completion-script SHELL` hiện hỗ trợ `bash`.
+`aparse_print_completion_script()` in hàm đăng ký completion đã tạo ra; ứng
+dụng có thể cung cấp tính năng này qua `--completion-script=bash` để người dùng
+evaluate nội dung đầu ra:
+
+```bash
+eval "$(myapp --completion-script=bash)"
+```
+
+Phần tích hợp Bash gọi ứng dụng với `__complete bash ...` và sử dụng đầu ra
+candidate phân tách bằng NUL. Ứng dụng cần chỉ phân tích các từ đứng trước
+`COMP_CWORD`, sau đó truyền từ hiện tại làm `prefix` cho
+`aparse_print_completion()`.
+
 ## API phân tích
 
 ### `aparse_parse_from_argv`
@@ -215,27 +327,64 @@ Parser từ chối giá trị thiếu, positional bắt buộc thiếu, lệnh k
 
 Kết quả được xóa ở đầu quá trình phân tích. Khởi tạo bằng `{0}` và giải phóng bộ nhớ thuộc parser sau khi hoàn tất.
 
-### `aparse_parse_from_cmdline`
+### `aparse_parse_from_win32_cmdline`
 
-Hàm này được khai báo nhưng chưa triển khai. Luôn trả `APARSE_ERR_UNIMPLEMENTED`.
+```c
+aparse_error_t aparse_parse_from_win32_cmdline(
+    const char *cmdline,
+    size_t cmdline_len,
+    const aparse_argument_t *args,
+    size_t args_count,
+    const aparse_config_t *config,
+    aparse_result_t *result);
+```
+
+Hàm này phân tích chuỗi dòng lệnh theo quy tắc Windows trên mọi nền tảng build
+được hỗ trợ. `cmdline_len` được tính bằng byte; chuỗi đầu vào không bắt buộc
+phải kết thúc bằng NUL. Các chuỗi tham số sau khi phân tích được lưu trong bộ
+nhớ thuộc quyền sở hữu của result và còn hợp lệ cho đến khi gọi
+`aparse_destroy_result()`.
 
 ## Xử lý kết quả và trạng thái
 
-`aparse_error_t` mô tả kết quả thư viện/API. `aparse_user_error_t` mô tả điều kiện dòng lệnh lưu trong `result.user_error`.
+`aparse_error_t` mô tả kết quả của thư viện/API. `aparse_user_error_t` mô tả
+điều kiện dòng lệnh được lưu trong `result.user_error`.
 
 ```c
 aparse_error_t status = aparse_parse_from_argv(...);
 
 if(status == APARSE_ERR_OK)
 {
-    /* result.user_error là APARSE_UERR_OK */
+    /* Phân tích thành công. */
 }
 else if(status == APARSE_ERR_USER)
 {
-    if(result.user_error == APARSE_UERR_HELP)
-        aparse_print_help(&result);
+    if(result.user_error == APARSE_UERR_BUILTIN_ACTION)
+    {
+        switch(result.builtin_action)
+        {
+            case APARSE_BUILTIN_ACTION_HELP:
+                aparse_print_usage(&result);
+                aparse_print_help(&result, &aparse_default_config);
+                break;
+
+            case APARSE_BUILTIN_ACTION_VERSION:
+                /* In thông tin phiên bản riêng của ứng dụng. */
+                break;
+
+            case APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT:
+                aparse_print_completion_script(&result);
+                break;
+
+            default:
+                aparse_print_error(&result);
+                break;
+        }
+    }
     else
+    {
         aparse_print_error(&result);
+    }
 }
 else
 {
@@ -243,12 +392,15 @@ else
 }
 ```
 
-Yêu cầu help và version trả `APARSE_ERR_USER`, không trả `APARSE_ERR_OK` hay trạng thái riêng:
+Các trigger help, version và completion-script được cấu hình sẽ trả về
+`APARSE_ERR_USER` với `result.user_error == APARSE_UERR_BUILTIN_ACTION`. Kiểm tra
+`result.builtin_action` để xác định action được yêu cầu:
 
-- `APARSE_UERR_HELP`
-- `APARSE_UERR_VERSION`
+- `APARSE_BUILTIN_ACTION_HELP`
+- `APARSE_BUILTIN_ACTION_VERSION`
+- `APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT`
 
-Đầu vào không hợp lệ dùng:
+Đầu vào không hợp lệ sử dụng các mã sau:
 
 - `APARSE_UERR_MISSING_VALUE`
 - `APARSE_UERR_INVALID_VALUE`
@@ -259,11 +411,15 @@ Yêu cầu help và version trả `APARSE_ERR_USER`, không trả `APARSE_ERR_OK
 - `APARSE_UERR_MISSING_POSITIONAL`
 - `APARSE_UERR_UNKNOWN_COMMAND`
 
-Dùng `aparse_strerror(status)` và `aparse_user_strerror(result.user_error)` để lấy mô tả dạng chuỗi.
+Dùng `aparse_strerror(status)` và `aparse_user_strerror(result.user_error)` để
+lấy mô tả trạng thái dạng chuỗi.
 
 ## Các trường kết quả
 
 - `user_error`: điều kiện người dùng được phát hiện
+- `builtin_action`: built-in action đã khớp khi `user_error` là `APARSE_UERR_BUILTIN_ACTION`
+- `builtin_action_name`: cách viết trigger đã được cấu hình và khớp
+- `completion_kind`: shell được chọn trong yêu cầu tạo completion script
 - `verification_error`: văn bản từ verifier khi xác thực thất bại
 - `expected_count`: số giá trị mong đợi cho chẩn đoán giá trị thiếu
 - `arg` và `arg_count`: ngữ cảnh định nghĩa tham số liên quan đến kết quả
@@ -280,10 +436,16 @@ Các hàm xuất thông tin:
 
 - `aparse_get_program_name(char *buffer, size_t size)`: ghi basename của executable trên Linux/Windows, hoặc `"unknown"` nếu không lấy được
 - `aparse_print_usage(const aparse_result_t *)`: in usage của scope đã chọn
-- `aparse_print_error(const aparse_result_t *)`: in chẩn đoán cho `result.user_error`
-- `aparse_print_help(const aparse_result_t *)`: in positional và option trong scope đã chọn
+- `aparse_print_error(const aparse_result_t *)`: in chẩn đoán tương ứng với `result.user_error`
+- `aparse_print_help(const aparse_result_t *, const aparse_config_t *)`: in các positional và option trong scope đã chọn
+- `aparse_print_completion_script(const aparse_result_t *)`: in script tích hợp shell được chọn trong yêu cầu tạo completion script
+- `aparse_print_completion(const aparse_result_t *, const char *, const aparse_config_t *)`: in các candidate completion được phân tách bằng NUL ra `stdout`
 
-Mặc định, chẩn đoán dùng `stderr`. Định nghĩa `APARSE_PRINT_TO_STDOUT` trước khi biên dịch để chuyển sang `stdout`. ANSI escapes mặc định được bật và có thể tắt bằng `APARSE_NO_ANSI_ESCAPE`.
+Mặc định, các chẩn đoán được ghi ra `stderr`. Định nghĩa
+`APARSE_PRINT_TO_STDOUT` trước khi biên dịch để chuyển đầu ra usage/help/error
+sang `stdout`. Completion script và candidate phân tách bằng NUL luôn được ghi
+ra `stdout`. ANSI escape được bật mặc định và có thể tắt bằng cách định nghĩa
+`APARSE_NO_ANSI_ESCAPE`.
 
 ## Dọn dẹp
 

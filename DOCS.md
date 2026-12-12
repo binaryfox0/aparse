@@ -23,13 +23,14 @@ Include the public header:
 ## Quick start
 
 ```c
-#include <stdbool>
-#include <stdio>
+#include <stdbool.h>
+#include <stdio.h>
 #include <aparse/aparse.h>
 
 int main(int argc, char **argv)
 {
     bool verbose = false;
+    int exit_code = 0;
 
     const aparse_argument_t args[] = {
         APARSE_EZ_FLAG("-q", "--verbose", &verbose,
@@ -41,22 +42,49 @@ int main(int argc, char **argv)
         argc, argv, args, sizeof(args) / sizeof(args[0]),
         &aparse_default_config, &result);
 
-    if(status == APARSE_ERR_USER && result.user_error == APARSE_UERR_HELP)
+    if(status == APARSE_ERR_OK)
     {
-        aparse_print_usage(&result);
-        aparse_print_help(&result);
+        /* Parsing succeeded. */
     }
     else if(status == APARSE_ERR_USER)
     {
-        aparse_print_error(&result);
+        if(result.user_error == APARSE_UERR_BUILTIN_ACTION)
+        {
+            switch(result.builtin_action)
+            {
+                case APARSE_BUILTIN_ACTION_HELP:
+                    aparse_print_usage(&result);
+                    aparse_print_help(&result, &aparse_default_config);
+                    break;
+
+                case APARSE_BUILTIN_ACTION_VERSION:
+                    /* Print application-specific version information. */
+                    break;
+
+                case APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT:
+                    aparse_print_completion_script(&result);
+                    break;
+
+                default:
+                    aparse_print_error(&result);
+                    exit_code = 1;
+                    break;
+            }
+        }
+        else
+        {
+            aparse_print_error(&result);
+            exit_code = 1;
+        }
     }
-    else if(status != APARSE_ERR_OK)
+    else
     {
         fprintf(stderr, "aparse: %s\n", aparse_strerror(status));
+        exit_code = 1;
     }
 
     aparse_destroy_result(&result, &aparse_default_config);
-    return status == APARSE_ERR_OK ? 0 : 1;
+    return exit_code;
 }
 ```
 
@@ -197,7 +225,10 @@ The callback receives the same `verify.userdata` used by `verify_fn`, the
 argument definition, the current prefix, and an emitter callback:
 
 ```c
-typedef struct {
+#include <aparse/aparse.h>
+
+typedef struct
+{
     const char *const *values;
     size_t count;
 } format_set_t;
@@ -229,22 +260,25 @@ static bool complete_formats(
     return true;
 }
 
-{
-    .kind = APARSE_ARGUMENT_OPTION,
-    .type = APARSE_TYPE_STRING,
-    .longopt = "--format",
-    .out_val = &format,
-    .size = APARSE_STRING_UNBOUNDED,
-    .verify = { .userdata = &format_set },
-    .completion_fn = complete_formats
-}
+static const aparse_argument_t args[] = {
+    {
+        .kind = APARSE_ARGUMENT_OPTION,
+        .type = APARSE_TYPE_STRING,
+        .longopt = "--format",
+        .out_val = &format,
+        .size = APARSE_STRING_UNBOUNDED,
+        .verify = { .userdata = &format_set },
+        .completion_fn = complete_formats
+    }
+};
 ```
 
 The callback emits complete candidate strings; aparse filters them against the
 current prefix and writes NUL-delimited candidates to stdout. Return `false`
 when candidate generation fails. The callback receives `verify.userdata` even
 when `verify_fn` is NULL, so the same application context can be shared by
-validation and completion.
+validation and completion. For `--option=value`, the callback receives only the
+value portion as its prefix and the emitter restores the option spelling.
 
 To generate shell candidates, parse the complete words preceding the word being
 completed, then call `aparse_print_completion(&result, prefix, config)`. The
@@ -293,27 +327,63 @@ The parser rejects missing values and required positionals, unknown commands, un
 
 The result is zeroed at the start of parsing. Allocate it with `{0}` and release parser-owned storage once parsing is complete.
 
-### `aparse_parse_from_cmdline`
+### `aparse_parse_from_win32_cmdline`
 
-This function is declared but unimplemented. It always returns `APARSE_ERR_UNIMPLEMENTED`.
+```c
+aparse_error_t aparse_parse_from_win32_cmdline(
+    const char *cmdline,
+    size_t cmdline_len,
+    const aparse_argument_t *args,
+    size_t args_count,
+    const aparse_config_t *config,
+    aparse_result_t *result);
+```
+
+This parses a Windows-style command-line string on any supported build platform.
+`cmdline_len` is measured in bytes; the input does not need to be NUL-terminated.
+The parsed argument strings are stored in result-owned memory and remain valid
+until `aparse_destroy_result()` is called.
 
 ## Result and status handling
 
-`aparse_error_t` describes library/API outcomes. `aparse_user_error_t` describes command-line conditions stored in `result.user_error`.
+`aparse_error_t` describes library/API outcomes. `aparse_user_error_t` describes
+command-line conditions stored in `result.user_error`.
 
 ```c
 aparse_error_t status = aparse_parse_from_argv(...);
 
 if(status == APARSE_ERR_OK)
 {
-    /* result.user_error is APARSE_UERR_OK */
+    /* Parsing succeeded. */
 }
 else if(status == APARSE_ERR_USER)
 {
-    if(result.user_error == APARSE_UERR_HELP)
-        aparse_print_help(&result);
+    if(result.user_error == APARSE_UERR_BUILTIN_ACTION)
+    {
+        switch(result.builtin_action)
+        {
+            case APARSE_BUILTIN_ACTION_HELP:
+                aparse_print_usage(&result);
+                aparse_print_help(&result, &aparse_default_config);
+                break;
+
+            case APARSE_BUILTIN_ACTION_VERSION:
+                /* Print application-specific version information. */
+                break;
+
+            case APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT:
+                aparse_print_completion_script(&result);
+                break;
+
+            default:
+                aparse_print_error(&result);
+                break;
+        }
+    }
     else
+    {
         aparse_print_error(&result);
+    }
 }
 else
 {
@@ -321,10 +391,13 @@ else
 }
 ```
 
-Help and version requests return `APARSE_ERR_USER`, not `APARSE_ERR_OK` or a separate help status:
+Configured help, version, and completion-script triggers return `APARSE_ERR_USER`
+with `result.user_error == APARSE_UERR_BUILTIN_ACTION`. Inspect
+`result.builtin_action` to distinguish the requested action:
 
-- `APARSE_UERR_HELP`
-- `APARSE_UERR_VERSION`
+- `APARSE_BUILTIN_ACTION_HELP`
+- `APARSE_BUILTIN_ACTION_VERSION`
+- `APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT`
 
 Invalid input uses:
 
@@ -337,11 +410,15 @@ Invalid input uses:
 - `APARSE_UERR_MISSING_POSITIONAL`
 - `APARSE_UERR_UNKNOWN_COMMAND`
 
-Use `aparse_strerror(status)` and `aparse_user_strerror(result.user_error)` for textual status descriptions.
+Use `aparse_strerror(status)` and `aparse_user_strerror(result.user_error)` for
+textual status descriptions.
 
 ## Result fields
 
 - `user_error`: the detected user condition
+- `builtin_action`: the configured built-in action that matched, when `user_error` is `APARSE_UERR_BUILTIN_ACTION`
+- `builtin_action_name`: the configured spelling that matched
+- `completion_kind`: the shell selected by a completion-script request
 - `verification_error`: non-NULL verifier text when verification fails
 - `expected_count`: expected value count for missing-value diagnostics
 - `arg` and `arg_count`: argument definition context associated with the outcome
@@ -359,11 +436,14 @@ The output functions are:
 - `aparse_get_program_name(char *buffer, size_t size)`: writes the executable basename on Linux/Windows, or `"unknown"` when it cannot obtain it
 - `aparse_print_usage(const aparse_result_t *)`: prints usage for the selected scope
 - `aparse_print_error(const aparse_result_t *)`: prints a diagnostic for `result.user_error`
-- `aparse_print_help(const aparse_result_t *)`: prints positionals and options in the selected scope
+- `aparse_print_help(const aparse_result_t *, const aparse_config_t *)`: prints positionals and options in the selected scope
+- `aparse_print_completion_script(const aparse_result_t *)`: prints the shell integration script selected by a completion-script request
 - `aparse_print_completion(const aparse_result_t *, const char *, const aparse_config_t *)`: prints NUL-delimited completion candidates to stdout
-- `aparse_print_completion_script(const aparse_result_t *)`: prints the selected shell integration script to stdout
 
-By default, these diagnostics use `stderr`. Defining `APARSE_PRINT_TO_STDOUT` before compilation routes them through `stdout`. ANSI escapes are enabled by default and can be disabled by defining `APARSE_NO_ANSI_ESCAPE`.
+Diagnostics use `stderr` by default. Defining `APARSE_PRINT_TO_STDOUT` before
+compilation routes usage/help/error output through `stdout`. Completion scripts
+and NUL-delimited candidates are always written to `stdout`. ANSI escapes are
+enabled by default and can be disabled by defining `APARSE_NO_ANSI_ESCAPE`.
 
 ## Cleanup
 
