@@ -221,8 +221,7 @@ Mục `APARSE_ARGUMENT_EXTENSION` trải `children` vào scope hiện tại. Nó
 ## Hoàn tất lệnh (Shell completion)
 
 Một tham số có thể tạo danh sách giá trị gợi ý động thông qua `completion_fn`.
-Callback nhận cùng `verify.userdata` được dùng bởi `verify_fn`, định nghĩa tham
-số, tiền tố hiện tại và callback phát candidate:
+Callback nhận `userdata`, định nghĩa tham số, tiền tố hiện tại và callback phát candidate:
 
 ```c
 #include <aparse/aparse.h>
@@ -275,10 +274,10 @@ static const aparse_argument_t args[] = {
 
 Callback phát các chuỗi candidate hoàn chỉnh; aparse lọc chúng theo tiền tố
 hiện tại và ghi các candidate được phân tách bằng NUL vào `stdout`. Trả về
-`false` nếu quá trình tạo candidate thất bại. Callback nhận `verify.userdata`
-kể cả khi `verify_fn` là NULL, nhờ đó có thể dùng chung một ngữ cảnh ứng dụng
-cho xác thực và completion. Với cú pháp `--option=value`, callback chỉ nhận
-phần giá trị làm tiền tố; emitter sẽ khôi phục cách viết option trong candidate.
+`false` nếu quá trình tạo candidate thất bại. Callback nhận `userdata`, 
+nhờ đó có thể dùng chung một ngữ cảnh ứng dụng cho xác thực và completion. 
+Với cú pháp `--option=value`, callback chỉ nhận phần giá trị làm tiền tố; 
+emitter sẽ khôi phục cách viết option trong candidate.
 
 Để tạo candidate cho shell, hãy phân tích các từ hoàn chỉnh đứng trước từ đang
 được hoàn tất, sau đó gọi `aparse_print_completion(&result, prefix, config)`.

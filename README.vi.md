@@ -270,7 +270,7 @@ Subcommand đã chọn có thể được truy cập trong `aparse_result_t.subc
 
 ## Hoàn tất lệnh trong shell
 
-Một argument có thể cung cấp các giá trị gợi ý động thông qua `completion_fn`. Callback nhận cùng `verify.userdata` được dùng bởi `verify_fn`, cùng argument, tiền tố hiện tại và một emitter để xuất các chuỗi gợi ý:
+Một argument có thể cung cấp các giá trị gợi ý động thông qua `completion_fn`. Callback nhận cùng `verify`, cùng argument, tiền tố hiện tại và một emitter để xuất các chuỗi gợi ý:
 
 ```c
 typedef struct {
@@ -313,13 +313,13 @@ static const aparse_argument_t args[] = {
         .longopt = "--format",
         .out_val = &format,
         .size = APARSE_STRING_UNBOUNDED,
-        .verify = { .userdata = &format_set },
+        .userdata = &format_set,
         .completion_fn = complete_formats
     }
 };
 ```
 
-Callback có thể tạo gợi ý động, chẳng hạn từ filesystem hoặc trạng thái của ứng dụng. Hãy emit toàn bộ giá trị ứng viên; aparse sẽ lọc chúng theo tiền tố hiện tại. Trả về `false` nếu quá trình tạo gợi ý thất bại. Callback nhận `verify.userdata` ngay cả khi `verify_fn` là `NULL`, vì vậy có thể dùng chung context của ứng dụng cho xác thực và hoàn tất.
+Callback có thể tạo gợi ý động, chẳng hạn từ filesystem hoặc trạng thái của ứng dụng. Hãy emit toàn bộ giá trị ứng viên; aparse sẽ lọc chúng theo tiền tố hiện tại. Trả về `false` nếu quá trình tạo gợi ý thất bại. Callback nhận `userdata`, vì vậy có thể dùng chung context của ứng dụng cho xác thực và hoàn tất.
 
 Sau khi phân tích các từ hoàn chỉnh đứng trước từ đang được hoàn tất, gọi `aparse_print_completion(&result, current_word, &config)`. Hàm này tìm option và subcommand từ chuỗi scope đã phân tích, bao gồm cả các định nghĩa nằm trong `APARSE_ARGUMENT_EXTENSION`, rồi ghi các ứng viên được phân tách bằng NUL ra stdout.
 

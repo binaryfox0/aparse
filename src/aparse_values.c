@@ -303,10 +303,10 @@ aparse_error_t aparse__process_primitive(
             return APARSE_ERR_INVALID_TYPE;
     }
 
-    if(rc == APARSE_ERR_OK && arg->verify.verify_fn)
+    if(rc == APARSE_ERR_OK && arg->verify_fn)
     {
-        result->verification_error = arg->verify.verify_fn(
-                arg->verify.userdata, arg, arg->out_val);
+        result->verification_error = arg->verify_fn(
+                arg->userdata, arg, arg->out_val);
         if(result->verification_error)
             return aparse__value_error(result, arg, carg,
                     APARSE_UERR_VERIFICATION);

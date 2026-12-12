@@ -206,7 +206,7 @@ TEST test_completion_uses_argument_definitions_and_extensions(void)
             .longopt = "--mode",
             .out_val = &mode,
             .size = APARSE_STRING_UNBOUNDED,
-            .verify = { .userdata = &mode_completion },
+            .userdata = &mode_completion,
             .completion_fn = test_completion_emit_set
         }
     };
@@ -289,7 +289,7 @@ TEST test_completion_callback_from_extension(void)
             .longopt = "--mode",
             .out_val = &mode,
             .size = APARSE_STRING_UNBOUNDED,
-            .verify = { .userdata = &mode_completion },
+            .userdata = &mode_completion,
             .completion_fn = test_completion_emit_set
         }
     };
@@ -340,7 +340,7 @@ TEST test_completion_supports_nested_extensions(void)
             .longopt = "--nested-mode",
             .out_val = &mode,
             .size = APARSE_STRING_UNBOUNDED,
-            .verify = { .userdata = &completion },
+            .userdata = &completion,
             .completion_fn = test_completion_emit_set
         }
     };
@@ -426,7 +426,7 @@ TEST test_completion_positional_callback_from_extension(void)
             .metavar = "MODE",
             .out_val = &mode,
             .size = APARSE_STRING_UNBOUNDED,
-            .verify = { .userdata = &completion },
+            .userdata = &completion,
             .completion_fn = test_completion_emit_set
         }
     };
@@ -532,7 +532,7 @@ TEST test_completion_attached_callback_from_extension(void)
             .longopt = "--mode",
             .out_val = &mode,
             .size = APARSE_STRING_UNBOUNDED,
-            .verify = { .userdata = &mode_completion },
+            .userdata = &mode_completion,
             .completion_fn = test_completion_emit_set
         }
     };

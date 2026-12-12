@@ -247,7 +247,7 @@ static bool aparse__completion_invoke(
     context.output_prefix_length = output_prefix_length;
 
     return arg->completion_fn(
-            arg->verify.userdata,
+            arg->userdata,
             arg,
             prefix,
             aparse__completion_emit_candidate,

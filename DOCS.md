@@ -221,7 +221,7 @@ An `APARSE_ARGUMENT_EXTENSION` entry flattens `children` into the current scope.
 ## Shell completion
 
 An argument can generate value candidates dynamically with `completion_fn`.
-The callback receives the same `verify.userdata` used by `verify_fn`, the
+The callback receives `userdata`, the
 argument definition, the current prefix, and an emitter callback:
 
 ```c
@@ -267,7 +267,7 @@ static const aparse_argument_t args[] = {
         .longopt = "--format",
         .out_val = &format,
         .size = APARSE_STRING_UNBOUNDED,
-        .verify = { .userdata = &format_set },
+        .userdata = &format_set,
         .completion_fn = complete_formats
     }
 };
@@ -275,10 +275,10 @@ static const aparse_argument_t args[] = {
 
 The callback emits complete candidate strings; aparse filters them against the
 current prefix and writes NUL-delimited candidates to stdout. Return `false`
-when candidate generation fails. The callback receives `verify.userdata` even
-when `verify_fn` is NULL, so the same application context can be shared by
-validation and completion. For `--option=value`, the callback receives only the
-value portion as its prefix and the emitter restores the option spelling.
+when candidate generation fails. The callback receives `userdata`, so the 
+same application context can be shared by validation and completion. 
+For `--option=value`, the callback receives only the value portion as 
+its prefix and the emitter restores the option spelling.
 
 To generate shell candidates, parse the complete words preceding the word being
 completed, then call `aparse_print_completion(&result, prefix, config)`. The

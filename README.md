@@ -262,8 +262,8 @@ Selected subcommands are available in `aparse_result_t.subcommand_root.children`
 ### Shell completion
 
 An argument can provide dynamic value candidates through `completion_fn`. The
-callback receives the same `verify.userdata` used by `verify_fn`, plus the
-argument, the current prefix, and an emitter for candidate strings:
+callback receives the same `userdata`, plus the argument, the current prefix, 
+and an emitter for candidate strings:
 
 ```c
 typedef struct {
@@ -315,8 +315,8 @@ static const aparse_argument_t args[] = {
 The callback may generate candidates dynamically (for example, from the
 filesystem or application state). Emit complete candidate values; aparse filters
 them against the current prefix. Return `false` if candidate generation fails.
-The callback receives `verify.userdata` even when `verify_fn` is NULL, so the
-same application context can be shared by validation and completion.
+The callback receives `userdata`, so the same application context 
+can be shared by validation and completion.
 
 After parsing all complete words before the cursor, call
 `aparse_print_completion(&result, current_word, &config)`. It discovers options

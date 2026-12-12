@@ -200,13 +200,6 @@ typedef bool (*aparse_completion_fn)(
         aparse_completion_emit_fn emit_fn,
         void *emit_userdata);
 
-typedef struct
-{
-    aparse_verify_fn verify_fn;
-    void *userdata;
-} aparse_verify_t;
-
-
 /* =========================================================================
  * Argument definition
  * ========================================================================= */
@@ -240,11 +233,11 @@ typedef struct
  * terminator is consulted by UNTIL. verify_fn runs after each converted value
  * and receives a pointer to that value; a non-NULL return becomes the
  * verification diagnostic. completion_fn optionally generates candidate
- * values for this argument. It receives verify.userdata (even when no verify_fn
- * is set), the argument, the current prefix, an emitter callback, and emitter
- * userdata. Emit complete candidate strings; the emitter performs prefix
- * filtering. Return false if generation fails. children/children_count hold
- * command entries for SUBPARSERS or inserted definitions for EXTENSION.
+ * values for this argument. It receives, the argument, the current prefix, 
+ * an emitter callback, and emitter userdata. Emit complete candidate strings; 
+ * the emitter performs prefix filtering. Return false if generation fails. 
+ * children/children_count hold command entries for SUBPARSERS or 
+ * inserted definitions for EXTENSION.
  *
  * Destinations are written during parsing and are not rolled back after an
  * error. Array size is published when its scope completes successfully.
@@ -265,7 +258,9 @@ struct aparse_argument
     size_t size;
     size_t nargs;
     const char *terminator;
-    aparse_verify_t verify;
+
+    aparse_verify_fn verify_fn;
+    void *userdata;
     aparse_completion_fn completion_fn;
 
     const struct aparse_argument *children;
@@ -715,8 +710,8 @@ void aparse_print_completion_script(
  * from parsing the complete words before the word being completed. prefix is
  * that current word (or the portion before the cursor). If the result indicates
  * that an option or positional argument is waiting for a value, its
- * completion_fn is invoked with arg->verify.userdata. config supplies the
- * configured built-in action spellings; NULL selects the default config. */
+ * completion_fn, config supplies the configured built-in action spellings; 
+ * NULL selects the default config. */
 void aparse_print_completion(
         const aparse_result_t *result,
         const char *prefix,

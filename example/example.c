@@ -410,10 +410,8 @@ int main(int argc, char **argv)
             .out_val = &optimization,
             .size = sizeof(optimization),
             .default_val = APARSE_PTR(uint32_t, 2),
-            .verify = {
-                .verify_fn = verify_uint_range,
-                .userdata = &optimization_choices
-            },
+            .verify_fn = verify_uint_range,
+            .userdata = &optimization_choices,
             .completion_fn = complete_string_choice,
             .help = "Optimization level (0-3)"
         },
@@ -452,10 +450,8 @@ int main(int argc, char **argv)
             .out_val = &network_format,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "table"),
-            .verify = {
-                .verify_fn = verify_string_choice,
-                .userdata = &network_format_choices
-            },
+            .verify_fn = verify_string_choice,
+            .userdata = &network_format_choices,
             .completion_fn = complete_string_choice,
             .help = "Output format"
         },
@@ -538,10 +534,8 @@ int main(int argc, char **argv)
             .out_val = &service_list_format,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "table"),
-            .verify = {
-                .verify_fn = verify_string_choice,
-                .userdata = &service_format_choices
-            },
+            .verify_fn = verify_string_choice,
+            .userdata = &service_format_choices,
             .completion_fn = complete_string_choice,
             .help = "Output format"
         }
@@ -622,10 +616,8 @@ int main(int argc, char **argv)
             .out_val = &color,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "auto"),
-            .verify = {
-                .verify_fn = verify_string_choice,
-                .userdata = &color_choices
-            },
+            .verify_fn = verify_string_choice,
+            .userdata = &color_choices,
             .completion_fn = complete_string_choice,
             .help = "Color output policy"
         },
