@@ -1379,6 +1379,8 @@ static void aparse__print_help_options(
 
         if(!action->shortopt && !action->longopt)
             continue;
+        if(action->hidden)
+            continue;
 
         if(!printed)
         {

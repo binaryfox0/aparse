@@ -79,7 +79,7 @@ TEST test_completion_script_separate_value(void)
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_UERR_BUILTIN_ACTION, result.user_error);
     ASSERT_EQ(APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, result.builtin_action);
-    ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion_kind);
+    ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion.shell);
     ASSERT_STR_EQ("test-app", result.program);
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();
@@ -101,7 +101,7 @@ TEST test_completion_script_inline_value(void)
 
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, result.builtin_action);
-    ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion_kind);
+    ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion.shell);
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();
 }
@@ -124,7 +124,6 @@ TEST test_completion_script_missing_value_uses_builtin_marker(void)
     ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
     ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT + 1u,
             (uintptr_t)result.arg);
-    ASSERT_STR_EQ("--completion-script", result.builtin_action_name);
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();
 }

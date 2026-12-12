@@ -417,7 +417,6 @@ textual status descriptions.
 
 - `user_error`: the detected user condition
 - `builtin_action`: the configured built-in action that matched, when `user_error` is `APARSE_UERR_BUILTIN_ACTION`
-- `builtin_action_name`: the configured spelling that matched
 - `completion_kind`: the shell selected by a completion-script request
 - `verification_error`: non-NULL verifier text when verification fails
 - `expected_count`: expected value count for missing-value diagnostics

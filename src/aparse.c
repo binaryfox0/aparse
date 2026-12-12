@@ -89,6 +89,10 @@ const aparse_config_t aparse_default_config =
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].longopt = "--completion-script",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].metavar = "SHELL",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].help = "generate shell completion script",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].longopt = "__complete",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].metavar = "SHELL",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].help = "generate shell completion candidates",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].hidden = true,
     .space_per_indent = APARSE__SPACE_PER_INDENT
 };
 

@@ -417,7 +417,6 @@ lấy mô tả trạng thái dạng chuỗi.
 
 - `user_error`: điều kiện người dùng được phát hiện
 - `builtin_action`: built-in action đã khớp khi `user_error` là `APARSE_UERR_BUILTIN_ACTION`
-- `builtin_action_name`: cách viết trigger đã được cấu hình và khớp
 - `completion_kind`: shell được chọn trong yêu cầu tạo completion script
 - `verification_error`: văn bản từ verifier khi xác thực thất bại
 - `expected_count`: số giá trị mong đợi cho chẩn đoán giá trị thiếu

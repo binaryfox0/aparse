@@ -27,6 +27,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 /* =========================================================================
@@ -184,6 +185,29 @@ typedef aparse_verify_result_t (*aparse_verify_fn)(
         const aparse_argument_t *arg,
         const void *value);
 
+typedef struct
+{
+    const char *name;
+    intmax_t value;
+} aparse_enum_value_t;
+
+typedef struct
+{
+    const aparse_enum_value_t *values;
+    size_t count;
+    const char *verify_errmsg;
+} aparse_enum_t;
+
+bool aparse_enum_name_to_value(
+        const aparse_enum_t *enumeration,
+        const char *name,
+        intmax_t *out_value);
+
+aparse_verify_result_t aparse_verify_enum(
+        void *userdata,
+        const aparse_argument_t *arg,
+        const void *value);
+
 /* Completion callbacks emit complete candidate strings through emit_fn.
  * The emitter filters candidates by prefix and handles shell output encoding.
  * For --option=value, prefix contains only the value portion and the emitter
@@ -194,6 +218,13 @@ typedef bool (*aparse_completion_emit_fn)(
         void *userdata,
         const char *candidate);
 typedef bool (*aparse_completion_fn)(
+        void *userdata,
+        const aparse_argument_t *arg,
+        const char *prefix,
+        aparse_completion_emit_fn emit_fn,
+        void *emit_userdata);
+
+bool aparse_completion_enum(
         void *userdata,
         const aparse_argument_t *arg,
         const char *prefix,
@@ -444,6 +475,7 @@ typedef enum
     APARSE_BUILTIN_ACTION_HELP,
     APARSE_BUILTIN_ACTION_VERSION,
     APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
+    APARSE_BUILTIN_ACTION_COMPLETION,
     APARSE_BUILTIN_ACTION_COUNT
 } aparse_builtin_action_kind_t;
 
@@ -454,6 +486,7 @@ typedef struct
     const char *longopt;
     const char *metavar;
     const char *help;
+    bool hidden;
 } aparse_builtin_action_t;
 
 /* Parser allocator and reserved help/version/completion-script spellings.
@@ -561,8 +594,12 @@ typedef enum
     APARSE_COMPLETION_NONE,
     APARSE_COMPLETION_BASH,
     APARSE_COMPLETION_COUNT
-} aparse_completion_kind_t;
+} aparse_completion_shell_t;
 
+typedef struct
+{
+    aparse_completion_shell_t shell;
+} aparse_completion_t;
 /*
  * Parse outputs and diagnostics. argv strings and argument definitions are
  * borrowed; dynamically allocated arrays and the selected command tree belong
@@ -600,7 +637,7 @@ typedef struct
 
     aparse_builtin_action_kind_t builtin_action;
     const char *builtin_action_name;
-    aparse_completion_kind_t completion_kind;
+    aparse_completion_t completion;
 
     /* Borrowed argv[0]. For Win32 command-line parsing this points into
      * cmdline_storage. */

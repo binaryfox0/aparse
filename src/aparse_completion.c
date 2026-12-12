@@ -28,6 +28,17 @@
 #include <stdio.h>
 #include <string.h>
 
+static const char *aparse__completion_shell_from_string(
+        const aparse_completion_shell_t shell)
+{
+    const char * strings[APARSE_COMPLETION_COUNT] =
+    {
+        [APARSE_COMPLETION_NONE] = "none",
+        [APARSE_COMPLETION_BASH] = "bash"
+    };
+    return strings[shell];
+}
+
 static bool aparse__write_bash_quoted(const char *value)
 {
     const char *p = value;
@@ -127,7 +138,7 @@ void aparse_print_completion_script(const aparse_result_t *result)
         return;
     }
 
-    switch(result->completion_kind)
+    switch(result->completion.shell)
     {
         case APARSE_COMPLETION_BASH:
             aparse__print_bash_completion_script(result);
@@ -136,7 +147,8 @@ void aparse_print_completion_script(const aparse_result_t *result)
         case APARSE_COMPLETION_NONE:
         case APARSE_COMPLETION_COUNT:
         default:
-            APARSE__ERROR("aparse", "unsupported completion shell");
+            APARSE__ERROR("aparse", "unsupported completion shell: \"%s\"", 
+                    aparse__completion_shell_from_string(result->completion.shell));
             break;
     }
 }
