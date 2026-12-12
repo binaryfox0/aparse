@@ -6,7 +6,8 @@ add_executable(test_runner
     test_float.c
     test_integer.c
     test_multi.c
-    test_win32cmdline.c)
+    test_win32cmdline.c
+    test_completion.c)
 target_link_libraries(test_runner PRIVATE aparse greatest)
 target_include_directories(test_runner PRIVATE ${PROJECT_SOURCE_DIR}/src)
 set_target_properties(test_runner PROPERTIES

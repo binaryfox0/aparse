@@ -127,6 +127,11 @@ void aparse__parse_win32_cmdline(
     char *args,
     size_t *argument_count,
     size_t *character_count);
+void aparse__print_completion_to_file(
+        FILE *file,
+        const aparse_result_t *result,
+        const char *prefix,
+        const aparse_config_t *config);
 void aparse__log_prefix(const char *source, const char *type);
 APARSE__PRINTF(3, 4) void aparse__log(
         const char *source,

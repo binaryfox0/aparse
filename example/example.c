@@ -26,6 +26,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <limits.h>
+#include <string.h>
 
 #include <aparse/aparse.h>
 
@@ -88,6 +90,31 @@ static aparse_verify_result_t verify_string_choice(
     return choices->error;
 }
 
+static bool complete_string_choice(
+        void *userdata,
+        const aparse_argument_t *argument,
+        const char *prefix,
+        aparse_completion_emit_fn emit_fn,
+        void *emit_userdata)
+{
+    const choice_set_t *choices = userdata;
+    size_t i = 0;
+
+    (void)argument;
+    (void)prefix;
+
+    if(!choices || !emit_fn)
+        return false;
+
+    for(i = 0; i < choices->count; i++)
+    {
+        if(!emit_fn(emit_userdata, choices->values[i]))
+            return false;
+    }
+
+    return true;
+}
+
 static void print_string_array(const char *label, const aparse_array_t *array)
 {
     size_t i;
@@ -136,6 +163,94 @@ static void print_help_description(
         fprintf(stderr, "Reference CLI for testing aparse features.\n");
     else if(frame->args == build_args)
         fprintf(stderr, "Build the project using the selected configuration.\n");
+}
+
+
+static bool example_parse_size(const char *text, size_t *value)
+{
+    const unsigned char *p = NULL;
+    size_t parsed = 0;
+    size_t digit = 0;
+
+    if(!text || !*text || !value)
+        return false;
+
+    p = (const unsigned char *)text;
+    while(*p != '\0')
+    {
+        if(*p < '0' || *p > '9')
+            return false;
+
+        digit = (size_t)(*p - (unsigned char)'0');
+        if(parsed > (SIZE_MAX - digit) / 10u)
+            return false;
+
+        parsed = parsed * 10u + digit;
+        ++p;
+    }
+
+    *value = parsed;
+    return true;
+}
+
+static int example_handle_completion(
+        int argc,
+        char **argv,
+        const aparse_argument_t *args,
+        size_t args_count,
+        const aparse_config_t *config)
+{
+    char *const *words = NULL;
+    const char *current_word = NULL;
+    size_t current_index = 0;
+    size_t cursor_offset = 0;
+    size_t word_count = 0;
+    int parse_argc = 0;
+    aparse_error_t rc = APARSE_ERR_OK;
+    aparse_result_t result = {0};
+
+    /*
+     * Bash __complete protocol:
+     * argv[1] = __complete
+     * argv[2] = bash
+     * argv[3] = COMP_CWORD
+     * argv[4] = COMP_POINT
+     * argv[5] = COMP_LINE
+     * argv[6] = COMP_WORDBREAKS
+     * argv[7...] = COMP_WORDS
+     */
+    if(argc < 8 || strcmp(argv[2], "bash") != 0 ||
+       !example_parse_size(argv[3], &current_index) ||
+       !example_parse_size(argv[4], &cursor_offset))
+        return 0;
+
+    if(cursor_offset > strlen(argv[5]))
+        return 0;
+
+    word_count = (size_t)(argc - 7);
+    if(current_index == 0 || current_index >= word_count ||
+       current_index > (size_t)INT_MAX)
+        return 0;
+
+    words = &argv[7];
+    current_word = words[current_index];
+    parse_argc = (int)current_index;
+
+    /* Parse only complete words; the current word is the completion prefix. */
+    rc = aparse_parse_from_argv(
+            parse_argc,
+            words,
+            args,
+            args_count,
+            config,
+            &result);
+
+    if(rc == APARSE_ERR_OK || rc == APARSE_ERR_USER)
+        aparse_print_completion(&result, current_word, config);
+
+    aparse_destroy_result(&result, config);
+
+    return ferror(stdout) ? 1 : 0;
 }
 
 int main(int argc, char **argv)
@@ -196,15 +311,20 @@ int main(int argc, char **argv)
     static const char *const color_values[] = {"auto", "always", "never"};
     static const char *const network_formats[] = {"table", "json", "yaml"};
     static const char *const service_formats[] = {"table", "json"};
-    static const choice_set_t color_choices = {
+    static const char *const optimization_values[] = {"0", "1", "2", "3"};
+    static choice_set_t optimization_choices = {
+        optimization_values, ARRSZ(optimization_values),
+        "expected optimization level from 0 to 3"
+    };
+    static choice_set_t color_choices = {
         color_values, ARRSZ(color_values),
         "expected color policy: auto, always, or never"
     };
-    static const choice_set_t network_format_choices = {
+    static choice_set_t network_format_choices = {
         network_formats, ARRSZ(network_formats),
         "expected format: table, json, or yaml"
     };
-    static const choice_set_t service_format_choices = {
+    static choice_set_t service_format_choices = {
         service_formats, ARRSZ(service_formats),
         "expected format: table or json"
     };
@@ -290,7 +410,11 @@ int main(int argc, char **argv)
             .out_val = &optimization,
             .size = sizeof(optimization),
             .default_val = APARSE_PTR(uint32_t, 2),
-            .verify = { .verify_fn = verify_uint_range },
+            .verify = {
+                .verify_fn = verify_uint_range,
+                .userdata = &optimization_choices
+            },
+            .completion_fn = complete_string_choice,
             .help = "Optimization level (0-3)"
         },
         APARSE_EZ_FLAG(
@@ -330,8 +454,9 @@ int main(int argc, char **argv)
             .default_val = APARSE_PTR(const char *, "table"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)(uintptr_t)&network_format_choices
+                .userdata = &network_format_choices
             },
+            .completion_fn = complete_string_choice,
             .help = "Output format"
         },
         {
@@ -415,8 +540,9 @@ int main(int argc, char **argv)
             .default_val = APARSE_PTR(const char *, "table"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)(uintptr_t)&service_format_choices
+                .userdata = &service_format_choices
             },
+            .completion_fn = complete_string_choice,
             .help = "Output format"
         }
     };
@@ -498,8 +624,9 @@ int main(int argc, char **argv)
             .default_val = APARSE_PTR(const char *, "auto"),
             .verify = {
                 .verify_fn = verify_string_choice,
-                .userdata = (void *)(uintptr_t)&color_choices
+                .userdata = &color_choices
             },
+            .completion_fn = complete_string_choice,
             .help = "Color output policy"
         },
         /* argparse add_argument_group("Root options"): named help groups
@@ -518,6 +645,7 @@ int main(int argc, char **argv)
     aparse_result_t result = {0};
     aparse_config_t config = aparse_default_config;
     const aparse_subcommand_node_t *selected = NULL;
+    int exit_code = 0;
 
     /* argparse action="version". The library reports VERSION; the app prints. */
     config.builtin_actions[APARSE_BUILTIN_ACTION_VERSION].shortopt = NULL;
@@ -530,6 +658,10 @@ int main(int argc, char **argv)
      * - add_argument_group: no named help-group field.
      * - mutually_exclusive_group: --debug and --release are independent flags.
      */
+
+    if(argc > 1 && strcmp(argv[1], "__complete") == 0)
+        return example_handle_completion(
+                argc, argv, args, ARRSZ(args), &config);
 
     rc = aparse_parse_from_argv(
         argc, argv,
@@ -551,6 +683,12 @@ int main(int argc, char **argv)
             result.builtin_action == APARSE_BUILTIN_ACTION_VERSION)
     {
         puts("aparse-demo 1.0.0");
+    }
+    else if(rc == APARSE_ERR_USER &&
+            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
+            result.builtin_action == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+    {
+        aparse_print_completion_script(&result);
     }
     else if(rc != APARSE_ERR_OK)
     {
@@ -654,10 +792,14 @@ int main(int argc, char **argv)
         }
     }
 
+    exit_code = rc == APARSE_ERR_OK ||
+        (rc == APARSE_ERR_USER &&
+         result.user_error == APARSE_UERR_BUILTIN_ACTION) ? 0 : 1;
+
     aparse_destroy_array(&features, &config);
     aparse_destroy_array(&include_dirs, &config);
     aparse_destroy_array(&definitions, &config);
     aparse_destroy_result(&result, &config);
 
-    return rc != APARSE_ERR_OK;
+    return exit_code;
 }

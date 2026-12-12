@@ -31,6 +31,7 @@ SUITE_EXTERN(test_float_suite);
 SUITE_EXTERN(test_integer_suite);
 SUITE_EXTERN(test_multi_suite);
 SUITE_EXTERN(test_win32cmdline_suite);
+SUITE_EXTERN(test_completion_suite);
 
 int main(int argc, char **argv)
 {
@@ -40,5 +41,6 @@ int main(int argc, char **argv)
     RUN_SUITE(test_integer_suite);
     RUN_SUITE(test_multi_suite);
     RUN_SUITE(test_win32cmdline_suite);
+    RUN_SUITE(test_completion_suite);
     GREATEST_MAIN_END();
 }

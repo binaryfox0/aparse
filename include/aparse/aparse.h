@@ -26,6 +26,7 @@
 #define APARSE_H
 
 #include <limits.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 /* =========================================================================
@@ -183,6 +184,22 @@ typedef aparse_verify_result_t (*aparse_verify_fn)(
         const aparse_argument_t *arg,
         const void *value);
 
+/* Completion callbacks emit complete candidate strings through emit_fn.
+ * The emitter filters candidates by prefix and handles shell output encoding.
+ * For --option=value, prefix contains only the value portion and the emitter
+ * restores the option spelling. Callback and emitter userdata are valid only
+ * until the completion callback returns; do not retain the emitter. Returning
+ * false from either callback signals a generation/write failure. */
+typedef bool (*aparse_completion_emit_fn)(
+        void *userdata,
+        const char *candidate);
+typedef bool (*aparse_completion_fn)(
+        void *userdata,
+        const aparse_argument_t *arg,
+        const char *prefix,
+        aparse_completion_emit_fn emit_fn,
+        void *emit_userdata);
+
 typedef struct
 {
     aparse_verify_fn verify_fn;
@@ -222,8 +239,12 @@ typedef struct
  * nargs is encoded with APARSE_NARGS(mode, count); NONE consumes one value.
  * terminator is consulted by UNTIL. verify_fn runs after each converted value
  * and receives a pointer to that value; a non-NULL return becomes the
- * verification diagnostic. children/children_count hold command entries for
- * SUBPARSERS or inserted definitions for EXTENSION.
+ * verification diagnostic. completion_fn optionally generates candidate
+ * values for this argument. It receives verify.userdata (even when no verify_fn
+ * is set), the argument, the current prefix, an emitter callback, and emitter
+ * userdata. Emit complete candidate strings; the emitter performs prefix
+ * filtering. Return false if generation fails. children/children_count hold
+ * command entries for SUBPARSERS or inserted definitions for EXTENSION.
  *
  * Destinations are written during parsing and are not rolled back after an
  * error. Array size is published when its scope completes successfully.
@@ -245,6 +266,7 @@ struct aparse_argument
     size_t nargs;
     const char *terminator;
     aparse_verify_t verify;
+    aparse_completion_fn completion_fn;
 
     const struct aparse_argument *children;
     size_t children_count;
@@ -423,9 +445,10 @@ struct aparse_argument
 
 typedef enum
 {
+    APARSE_BUILTIN_ACTION_NONE,
     APARSE_BUILTIN_ACTION_HELP,
     APARSE_BUILTIN_ACTION_VERSION,
-    APARSE_BUILTIN_ACTION_COMPLETION,
+    APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
     APARSE_BUILTIN_ACTION_COUNT
 } aparse_builtin_action_kind_t;
 
@@ -434,14 +457,16 @@ typedef struct
 {
     const char *shortopt;
     const char *longopt;
+    const char *metavar;
     const char *help;
 } aparse_builtin_action_t;
 
-/* Parser allocator and reserved help/version spellings. Parsing requires a
- * non-NULL config with realloc and free callbacks; malloc is optional. NULL
- * trigger members disable that spelling. The default config uses the system
- * allocator, -h/--help, and -v/--version. Keep userdata valid until all
- * allocations made through this config have been released. */
+/* Parser allocator and reserved help/version/completion-script spellings.
+ * Parsing requires a non-NULL config with realloc and free callbacks; malloc
+ * is optional. NULL trigger members disable that spelling. The default config
+ * uses the system allocator, -h/--help, -v/--version, and
+ * --completion-script SHELL. Keep userdata valid until all allocations made
+ * through this config have been released. */
 typedef struct
 {
     avdec_alloc_t alloc;
@@ -536,6 +561,12 @@ typedef struct
     size_t args_count;
 } aparse_stack_frame_t;
 
+typedef enum
+{
+    APARSE_COMPLETION_NONE,
+    APARSE_COMPLETION_BASH,
+    APARSE_COMPLETION_COUNT
+} aparse_completion_kind_t;
 
 /*
  * Parse outputs and diagnostics. argv strings and argument definitions are
@@ -546,9 +577,15 @@ typedef struct
  * APARSE_ERR_USER. verification_error is the callback's borrowed message for
  * a verification failure. expected_count is set for missing-value errors.
  * arg and value identify relevant definitions/input where available;
- * arg_count and stack describe the help/version scope and are populated for
- * those requests. strings.data is const char *[] containing unexpected tokens
- * or missing positional names. subcommand_root contains selected commands.
+ * arg_count describes the scope for help/version/completion-script requests.
+ * stack contains the parsed scope chain for every parse, including partial
+ * command paths that end in a user error. builtin_action_name is the
+ * configured trigger spelling. For errors while parsing a built-in action's
+ * value, arg is an internal built-in
+ * action marker rather than an aparse_argument_t pointer. program is borrowed
+ * argv[0]; for Win32 command-line parsing it points into cmdline_storage.
+ * strings.data is const char *[] containing unexpected tokens or missing
+ * positional names. subcommand_root contains selected commands.
  * Fields not relevant to an outcome may be zero or partially populated.
  */
 typedef struct
@@ -562,10 +599,17 @@ typedef struct
     const aparse_argument_t *arg;
     size_t arg_count;
 
-    /* Scope chain, populated for help/version requests. */
+    /* Parsed scope chain, from root to deepest selected subcommand. */
     aparse_stack_frame_t stack[APARSE_MAX_DEPTH];
     size_t stack_frame_count;
+
     aparse_builtin_action_kind_t builtin_action;
+    const char *builtin_action_name;
+    aparse_completion_kind_t completion_kind;
+
+    /* Borrowed argv[0]. For Win32 command-line parsing this points into
+     * cmdline_storage. */
+    const char *program;
 
     aparse_array_t strings;
 
@@ -659,6 +703,23 @@ void aparse_print_error(
  * using the same configured output stream as usage output. */
 void aparse_print_help(
         const aparse_result_t *result,
+        const aparse_config_t *config);
+
+/* Print the shell integration script selected by a successful
+ * APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT request. Script text is written to
+ * stdout so callers can use shell evaluation or redirect it to a file. */
+void aparse_print_completion_script(
+        const aparse_result_t *result);
+
+/* Print NUL-delimited completion candidates to stdout. The result must come
+ * from parsing the complete words before the word being completed. prefix is
+ * that current word (or the portion before the cursor). If the result indicates
+ * that an option or positional argument is waiting for a value, its
+ * completion_fn is invoked with arg->verify.userdata. config supplies the
+ * configured built-in action spellings; NULL selects the default config. */
+void aparse_print_completion(
+        const aparse_result_t *result,
+        const char *prefix,
         const aparse_config_t *config);
 
 

@@ -67,6 +67,7 @@ The default parser configuration provides:
 - Allocator: `malloc`, `realloc`, and `free`
 - Help: `-h` and `--help`
 - Version: `-v` and `--version`
+- Completion script: `--completion-script SHELL` (Bash)
 
 A custom configuration must provide `realloc` and `free`. `malloc` is optional; when omitted, allocation uses `realloc(userdata, NULL, size)`.
 
@@ -189,6 +190,83 @@ Selected subcommands are recorded in `aparse_result_t.subcommand_root.children`.
 
 An `APARSE_ARGUMENT_EXTENSION` entry flattens `children` into the current scope. It is not a subcommand boundary.
 
+## Shell completion
+
+An argument can generate value candidates dynamically with `completion_fn`.
+The callback receives the same `verify.userdata` used by `verify_fn`, the
+argument definition, the current prefix, and an emitter callback:
+
+```c
+typedef struct {
+    const char *const *values;
+    size_t count;
+} format_set_t;
+
+static const char *const formats[] = {"json", "yaml"};
+static char *format = NULL;
+static format_set_t format_set = {
+    formats, sizeof(formats) / sizeof(formats[0])
+};
+
+static bool complete_formats(
+    void *userdata,
+    const aparse_argument_t *arg,
+    const char *prefix,
+    aparse_completion_emit_fn emit,
+    void *emit_userdata)
+{
+    const format_set_t *set = userdata;
+
+    (void)arg;
+    (void)prefix;
+
+    for(size_t i = 0; i < set->count; i++)
+    {
+        if(!emit(emit_userdata, set->values[i]))
+            return false;
+    }
+
+    return true;
+}
+
+{
+    .kind = APARSE_ARGUMENT_OPTION,
+    .type = APARSE_TYPE_STRING,
+    .longopt = "--format",
+    .out_val = &format,
+    .size = APARSE_STRING_UNBOUNDED,
+    .verify = { .userdata = &format_set },
+    .completion_fn = complete_formats
+}
+```
+
+The callback emits complete candidate strings; aparse filters them against the
+current prefix and writes NUL-delimited candidates to stdout. Return `false`
+when candidate generation fails. The callback receives `verify.userdata` even
+when `verify_fn` is NULL, so the same application context can be shared by
+validation and completion.
+
+To generate shell candidates, parse the complete words preceding the word being
+completed, then call `aparse_print_completion(&result, prefix, config)`. The
+result's `stack` records the root-to-deepest selected command scopes, including
+when parsing reports a missing positional or option value. Completion discovers
+options and subcommands from those definitions, recursively flattening
+`APARSE_ARGUMENT_EXTENSION` entries.
+
+The built-in `--completion-script SHELL` action currently supports `bash`.
+`aparse_print_completion_script()` prints the generated registration function;
+applications can expose it through `--completion-script=bash` and let users
+evaluate the output:
+
+```bash
+eval "$(myapp --completion-script=bash)"
+```
+
+The Bash integration invokes the application with `__complete bash ...` and
+uses NUL-delimited candidate output. The application should parse only the words
+before `COMP_CWORD` and pass the current word as `prefix` to
+`aparse_print_completion()`.
+
 ## Parsing API
 
 ### `aparse_parse_from_argv`
@@ -267,7 +345,7 @@ Use `aparse_strerror(status)` and `aparse_user_strerror(result.user_error)` for 
 - `verification_error`: non-NULL verifier text when verification fails
 - `expected_count`: expected value count for missing-value diagnostics
 - `arg` and `arg_count`: argument definition context associated with the outcome
-- `stack` and `stack_frame_count`: root and nested scope frames
+- `stack` and `stack_frame_count`: parsed root-to-deepest command scope frames
 - `strings`: dynamically allocated diagnostic strings
 - `value`: the input value associated with an error, when applicable
 - `subcommand_root`: selected subcommand tree
@@ -282,6 +360,8 @@ The output functions are:
 - `aparse_print_usage(const aparse_result_t *)`: prints usage for the selected scope
 - `aparse_print_error(const aparse_result_t *)`: prints a diagnostic for `result.user_error`
 - `aparse_print_help(const aparse_result_t *)`: prints positionals and options in the selected scope
+- `aparse_print_completion(const aparse_result_t *, const char *, const aparse_config_t *)`: prints NUL-delimited completion candidates to stdout
+- `aparse_print_completion_script(const aparse_result_t *)`: prints the selected shell integration script to stdout
 
 By default, these diagnostics use `stderr`. Defining `APARSE_PRINT_TO_STDOUT` before compilation routes them through `stdout`. ANSI escapes are enabled by default and can be disabled by defining `APARSE_NO_ANSI_ESCAPE`.
 

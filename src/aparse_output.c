@@ -110,6 +110,31 @@ static APARSE__INLINE const char *aparse__arg_display_name(
     return "";
 }
 
+/* A small integer-valued arg pointer identifies a built-in action. */
+static APARSE__INLINE bool aparse__result_arg_is_builtin(
+        const aparse_result_t *result)
+{
+    uintptr_t value = 0;
+
+    if(!result || !result->arg)
+        return false;
+
+    value = (uintptr_t)result->arg;
+    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
+}
+
+static APARSE__INLINE const char *aparse__result_arg_display_name(
+        const aparse_result_t *result)
+{
+    if(!result)
+        return "";
+
+    if(aparse__result_arg_is_builtin(result))
+        return APARSE__NULL_TO_EMPTY(result->builtin_action_name);
+
+    return aparse__arg_display_name(result->arg);
+}
+
 /* Flags and options are the only arguments with option spellings. */
 static APARSE__INLINE bool aparse__arg_is_optional(
         const aparse_argument_t *arg)
@@ -796,7 +821,7 @@ void aparse_print_error(
             APARSE__ERROR(
                     program_name,
                     "option '%s' expected %zu value%s.",
-                    aparse__arg_display_name(result->arg),
+                    aparse__result_arg_display_name(result),
                     result->expected_count,
                     result->expected_count == 1 ? "" : "s");
             break;
@@ -805,7 +830,8 @@ void aparse_print_error(
             APARSE__ERROR(
                     program_name,
                     "invalid %s '%s'",
-                    aparse__arg_type_string(result->arg),
+                    aparse__result_arg_is_builtin(result) ?
+                        "value" : aparse__arg_type_string(result->arg),
                     APARSE__NULL_TO_EMPTY(result->value));
             break;
 
@@ -814,7 +840,7 @@ void aparse_print_error(
                     program_name,
                     "value '%s' is too large for argument '%s'",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__arg_display_name(result->arg));
+                    aparse__result_arg_display_name(result));
             break;
 
         case APARSE_UERR_VALUE_UNDERFLOW:
@@ -822,7 +848,7 @@ void aparse_print_error(
                     program_name,
                     "value '%s' underflows argument '%s'",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__arg_display_name(result->arg));
+                    aparse__result_arg_display_name(result));
             break;
 
         case APARSE_UERR_VERIFICATION:
@@ -830,7 +856,7 @@ void aparse_print_error(
                     program_name,
                     "invalid value '%s' for '%s': %s",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__arg_display_name(result->arg),
+                    aparse__result_arg_display_name(result),
                     APARSE__NULL_TO_EMPTY(result->verification_error));
             break;
 
@@ -995,6 +1021,15 @@ static int aparse__print_builtin_label(
                 file,
                 APARSE__COLOR_BOLD_CYAN,
                 action->longopt);
+    }
+
+    if(action->metavar)
+    {
+        len += aparse__puts(file, " ");
+        len += aparse__put_colored(
+                file,
+                APARSE__COLOR_BOLD_YELLOW,
+                action->metavar);
     }
 
     return len;

@@ -1,0 +1,647 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2026 binaryfox0
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#include "aparse_internal.h"
+#include "aparse_array.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static bool aparse__write_bash_quoted(const char *value)
+{
+    const char *p = value;
+
+    if(fputc('\'', stdout) == EOF)
+        return false;
+
+    while(*p != '\0')
+    {
+        if(*p == '\'')
+        {
+            if(fputs("'\\''", stdout) == EOF)
+                return false;
+        }
+        else if(fputc((unsigned char)*p, stdout) == EOF)
+        {
+            return false;
+        }
+
+        ++p;
+    }
+
+    return fputc('\'', stdout) != EOF;
+}
+
+static unsigned int aparse__completion_function_hash(const char *command)
+{
+    const unsigned char *p = (const unsigned char *)command;
+    unsigned int hash = 2166136261u;
+
+    while(*p != '\0')
+    {
+        hash ^= (unsigned int)*p++;
+        hash *= 16777619u;
+    }
+
+    return hash;
+}
+
+static void aparse__print_bash_completion_script(const aparse_result_t *result)
+{
+    char program_name[APARSE__PROGRAM_NAME_MAX] = {0};
+    const char *command = NULL;
+    unsigned int function_hash = 0;
+
+    command = result->program;
+    if(!command || command[0] == '\0')
+    {
+        aparse_get_program_name(program_name, sizeof(program_name));
+        command = program_name;
+    }
+
+    if(command[0] == '\0')
+    {
+        APARSE__ERROR("aparse", "cannot determine completion command name");
+        return;
+    }
+
+    function_hash = aparse__completion_function_hash(command);
+
+    printf("_aparse_completion_%08x()\n", function_hash);
+    fputs("{\n", stdout);
+    fputs("    local _aparse_candidate\n", stdout);
+    fputs("    COMPREPLY=()\n", stdout);
+    fputs("\n", stdout);
+    fputs("    while IFS= read -r -d '' _aparse_candidate; do\n", stdout);
+    fputs("        COMPREPLY+=(\"$_aparse_candidate\")\n", stdout);
+    fputs("    done < <(\n", stdout);
+    fputs("        command -- ", stdout);
+    if(!aparse__write_bash_quoted(command))
+        return;
+    fputs(" __complete bash \\\n", stdout);
+    fputs("            \"$COMP_CWORD\" \\\n", stdout);
+    fputs("            \"$COMP_POINT\" \\\n", stdout);
+    fputs("            \"$COMP_LINE\" \\\n", stdout);
+    fputs("            \"$COMP_WORDBREAKS\" \\\n", stdout);
+    fputs("            \"${COMP_WORDS[@]}\" 2>/dev/null\n", stdout);
+    fputs("    )\n", stdout);
+    fputs("\n", stdout);
+    fputs("    return 0\n", stdout);
+    fputs("}\n", stdout);
+    fputs("complete -o default -F _aparse_completion_", stdout);
+    printf("%08x", function_hash);
+    fputs(" -- ", stdout);
+    if(!aparse__write_bash_quoted(command))
+        return;
+    fputc('\n', stdout);
+}
+
+void aparse_print_completion_script(const aparse_result_t *result)
+{
+    if(!result ||
+       result->user_error != APARSE_UERR_BUILTIN_ACTION ||
+       result->builtin_action != APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+    {
+        APARSE__ERROR("aparse", "result does not contain a completion-script request");
+        return;
+    }
+
+    switch(result->completion_kind)
+    {
+        case APARSE_COMPLETION_BASH:
+            aparse__print_bash_completion_script(result);
+            break;
+
+        case APARSE_COMPLETION_NONE:
+        case APARSE_COMPLETION_COUNT:
+        default:
+            APARSE__ERROR("aparse", "unsupported completion shell");
+            break;
+    }
+}
+
+/* ========================================================================= */
+/* MARK: Candidate generation                                                */
+/* ========================================================================= */
+
+static bool aparse__completion_write_candidate(
+        FILE *file,
+        const char *prefix,
+        const char *candidate)
+{
+    size_t prefix_length = 0;
+    size_t candidate_length = 0;
+
+    if(!file || !prefix || !candidate)
+        return false;
+
+    prefix_length = strlen(prefix);
+    candidate_length = strlen(candidate);
+
+    if(candidate_length < prefix_length ||
+       strncmp(prefix, candidate, prefix_length) != 0)
+        return true;
+
+    if(fwrite(candidate, 1, candidate_length, file) != candidate_length)
+        return false;
+
+    return fputc('\0', file) != EOF;
+}
+
+typedef struct
+{
+    FILE *file;
+    const char *prefix;
+    const char *output_prefix;
+    size_t output_prefix_length;
+} aparse__completion_emit_context_t;
+
+static bool aparse__completion_emit_candidate(
+        void *userdata,
+        const char *candidate)
+{
+    const aparse__completion_emit_context_t *context = userdata;
+    size_t prefix_length = 0;
+    size_t candidate_length = 0;
+
+    if(!context || !context->file || !context->prefix || !candidate)
+        return false;
+
+    prefix_length = strlen(context->prefix);
+    candidate_length = strlen(candidate);
+
+    if(candidate_length < prefix_length ||
+       strncmp(context->prefix, candidate, prefix_length) != 0)
+        return true;
+
+    if(context->output_prefix_length > 0 &&
+       fwrite(
+           context->output_prefix,
+           1,
+           context->output_prefix_length,
+           context->file) != context->output_prefix_length)
+        return false;
+
+    if(fwrite(candidate, 1, candidate_length, context->file) != candidate_length)
+        return false;
+
+    return fputc('\0', context->file) != EOF;
+}
+
+static bool aparse__completion_emit_values(
+        void *userdata,
+        const char *const *values,
+        size_t value_count)
+{
+    if(!userdata || (!values && value_count > 0))
+        return false;
+
+    for(size_t i = 0; i < value_count; i++)
+    {
+        if(!aparse__completion_emit_candidate(userdata, values[i]))
+            return false;
+    }
+
+    return true;
+}
+
+static bool aparse__completion_invoke(
+        FILE *file,
+        const aparse_argument_t *arg,
+        const char *prefix,
+        const char *output_prefix,
+        size_t output_prefix_length)
+{
+    aparse__completion_emit_context_t context = {0};
+
+    if(!file || !arg || !prefix)
+        return false;
+
+    if(!arg->completion_fn)
+        return true;
+
+    context.file = file;
+    context.prefix = prefix;
+    context.output_prefix = output_prefix;
+    context.output_prefix_length = output_prefix_length;
+
+    return arg->completion_fn(
+            arg->verify.userdata,
+            arg,
+            prefix,
+            aparse__completion_emit_candidate,
+            &context);
+}
+
+static const aparse_argument_t *aparse__completion_find_option_impl(
+        const aparse_argument_t *args,
+        size_t args_count,
+        const char *name,
+        size_t name_length)
+{
+    if(!args || !name)
+        return NULL;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+        const char *options[2] = { arg->shortopt, arg->longopt };
+
+        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            const aparse_argument_t *found =
+                aparse__completion_find_option_impl(
+                    arg->children,
+                    arg->children_count,
+                    name,
+                    name_length);
+
+            if(found)
+                return found;
+
+            continue;
+        }
+
+        if(arg->kind != APARSE_ARGUMENT_OPTION &&
+           arg->kind != APARSE_ARGUMENT_FLAG)
+            continue;
+
+        for(size_t j = 0; j < sizeof(options) / sizeof(options[0]); j++)
+        {
+            if(options[j] && strlen(options[j]) == name_length &&
+               memcmp(options[j], name, name_length) == 0)
+                return arg;
+        }
+    }
+
+    return NULL;
+}
+
+static const aparse_argument_t *aparse__completion_find_option(
+        const aparse_result_t *result,
+        const char *name,
+        size_t name_length)
+{
+    size_t frame_count = 0;
+
+    if(!result || !name)
+        return NULL;
+
+    frame_count = result->stack_frame_count;
+    if(frame_count > APARSE_MAX_DEPTH)
+        frame_count = APARSE_MAX_DEPTH;
+
+    while(frame_count > 0)
+    {
+        const aparse_stack_frame_t *frame = &result->stack[--frame_count];
+        const aparse_argument_t *arg = aparse__completion_find_option_impl(
+            frame->args,
+            frame->args_count,
+            name,
+            name_length);
+
+        if(arg)
+            return arg;
+    }
+
+    return NULL;
+}
+
+static bool aparse__completion_add_candidate(
+        aparse_array_t *candidates,
+        const char *candidate,
+        const aparse_config_t *config)
+{
+    const char *const *items = NULL;
+
+    if(!candidates || !candidate || !config)
+        return false;
+
+    items = (const char *const *)candidates->data;
+    for(size_t i = 0; i < candidates->size; i++)
+    {
+        if(strcmp(items[i], candidate) == 0)
+            return true;
+    }
+
+    return aparse__array_append(
+            candidates,
+            sizeof(candidate),
+            &candidate,
+            config) == APARSE_ERR_OK;
+}
+
+static bool aparse__completion_collect_argument_names(
+        aparse_array_t *candidates,
+        const aparse_argument_t *args,
+        size_t args_count,
+        const bool include_subcommands,
+        const aparse_config_t *config)
+{
+    if(!candidates || (!args && args_count > 0) || !config)
+        return false;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+
+        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            if(!aparse__completion_collect_argument_names(
+                    candidates,
+                    arg->children,
+                    arg->children_count,
+                    include_subcommands,
+                    config))
+                return false;
+
+            continue;
+        }
+
+        if(arg->kind == APARSE_ARGUMENT_OPTION ||
+           arg->kind == APARSE_ARGUMENT_FLAG)
+        {
+            if(arg->shortopt &&
+               !aparse__completion_add_candidate(
+                    candidates, arg->shortopt, config))
+                return false;
+
+            if(arg->longopt &&
+               !aparse__completion_add_candidate(
+                    candidates, arg->longopt, config))
+                return false;
+        }
+        else if(include_subcommands &&
+                arg->kind == APARSE_ARGUMENT_SUBPARSERS && arg->children)
+        {
+            for(size_t j = 0; j < arg->children_count; j++)
+            {
+                const aparse_argument_t *command = &arg->children[j];
+
+                if(command->longopt &&
+                   !aparse__completion_add_candidate(
+                        candidates, command->longopt, config))
+                    return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+static bool aparse__completion_result_arg_is_builtin(
+        const aparse_result_t *result)
+{
+    uintptr_t value = 0;
+
+    if(!result || !result->arg)
+        return false;
+
+    value = (uintptr_t)result->arg;
+    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
+}
+
+static bool aparse__completion_value_is_pending(
+        const aparse_result_t *result)
+{
+    if(!result)
+        return false;
+
+    return result->user_error == APARSE_UERR_MISSING_VALUE ||
+        (result->user_error == APARSE_UERR_VERIFICATION &&
+         result->value && strcmp(result->value, "=") == 0);
+}
+
+void aparse__print_completion_to_file(
+        FILE *file,
+        const aparse_result_t *result,
+        const char *prefix,
+        const aparse_config_t *config)
+{
+    static const char *const completion_shells[] = { "bash" };
+    aparse__completion_emit_context_t emit_context = {0};
+    aparse_array_t candidates = {0};
+    const aparse_argument_t *value_arg = NULL;
+    const char *equal = NULL;
+    const char *value_prefix = NULL;
+    size_t frame_count = 0;
+    bool value_pending = false;
+    bool success = true;
+
+    if(!file || !result || !prefix)
+        return;
+
+    if(!config)
+        config = &aparse_default_config;
+
+    if(!aparse__config_is_valid(config))
+    {
+        APARSE__ERROR("aparse", "invalid completion allocator configuration");
+        return;
+    }
+
+    /* Handle --option=value as a single current word. */
+    equal = prefix[0] == '-' ? strchr(prefix, '=') : NULL;
+    if(equal)
+    {
+        size_t option_length = (size_t)(equal - prefix);
+        aparse_builtin_action_kind_t builtin_kind = APARSE_BUILTIN_ACTION_NONE;
+
+        value_arg = aparse__completion_find_option(
+                result, prefix, option_length);
+
+        if(value_arg)
+        {
+            if(value_arg->completion_fn &&
+               !aparse__completion_invoke(
+                    file,
+                    value_arg,
+                    equal + 1,
+                    prefix,
+                    option_length + 1))
+                APARSE__ERROR("aparse", "completion callback failed");
+            return;
+        }
+
+        for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
+        {
+            const aparse_builtin_action_t *action =
+                &config->builtin_actions[i];
+
+            if((action->shortopt &&
+                strlen(action->shortopt) == option_length &&
+                memcmp(action->shortopt, prefix, option_length) == 0) ||
+               (action->longopt &&
+                strlen(action->longopt) == option_length &&
+                memcmp(action->longopt, prefix, option_length) == 0))
+            {
+                builtin_kind = (aparse_builtin_action_kind_t)i;
+                break;
+            }
+        }
+
+        if(builtin_kind == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+        {
+            emit_context.file = file;
+            emit_context.prefix = equal + 1;
+            emit_context.output_prefix = prefix;
+            emit_context.output_prefix_length = option_length + 1;
+
+            if(!aparse__completion_emit_values(
+                    &emit_context,
+                    completion_shells,
+                    sizeof(completion_shells) / sizeof(completion_shells[0])))
+                APARSE__ERROR("aparse", "failed to write completion values");
+        }
+
+        return;
+    }
+
+    value_pending = aparse__completion_value_is_pending(result);
+    if(value_pending || result->user_error == APARSE_UERR_MISSING_POSITIONAL)
+    {
+        if(aparse__completion_result_arg_is_builtin(result))
+        {
+            if(result->builtin_action ==
+                    APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT && value_pending)
+            {
+                emit_context.file = file;
+                emit_context.prefix = prefix;
+
+                if(!aparse__completion_emit_values(
+                        &emit_context,
+                        completion_shells,
+                        sizeof(completion_shells) / sizeof(completion_shells[0])))
+                    APARSE__ERROR("aparse", "failed to write completion values");
+            }
+
+            return;
+        }
+
+        value_arg = result->arg;
+        if(value_arg && value_arg->completion_fn &&
+           (value_pending || prefix[0] != '-'))
+        {
+            value_prefix = prefix[0] == '=' ? prefix + 1 : prefix;
+
+            if(!aparse__completion_invoke(
+                    file,
+                    value_arg,
+                    value_prefix,
+                    NULL,
+                    0))
+                APARSE__ERROR("aparse", "completion callback failed");
+
+            return;
+        }
+
+        if(value_pending ||
+           (result->user_error == APARSE_UERR_MISSING_POSITIONAL &&
+            value_arg && value_arg->kind == APARSE_ARGUMENT_POSITIONAL &&
+            prefix[0] != '-'))
+            return;
+    }
+
+    /* Built-in actions are checked before user arguments by the parser. */
+    for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
+    {
+        const aparse_builtin_action_t *action = &config->builtin_actions[i];
+
+        if(action->shortopt &&
+           !aparse__completion_add_candidate(
+                &candidates, action->shortopt, config))
+            success = false;
+
+        if(success && action->longopt &&
+           !aparse__completion_add_candidate(
+                &candidates, action->longopt, config))
+            success = false;
+
+        if(!success)
+            break;
+    }
+
+    frame_count = result->stack_frame_count;
+    if(frame_count > APARSE_MAX_DEPTH)
+        frame_count = APARSE_MAX_DEPTH;
+
+    /* Visit the deepest scope first because it has matching precedence. */
+    for(size_t i = frame_count; success && i > 0; i--)
+    {
+        const aparse_stack_frame_t *frame = &result->stack[i - 1];
+
+        success = aparse__completion_collect_argument_names(
+                &candidates,
+                frame->args,
+                frame->args_count,
+                false,
+                config);
+    }
+
+    /* The deepest active scope owns the next subcommand selector. */
+    if(success && prefix[0] != '-')
+    {
+        if(frame_count > 0)
+        {
+            const aparse_stack_frame_t *frame =
+                &result->stack[frame_count - 1];
+
+            success = aparse__completion_collect_argument_names(
+                    &candidates,
+                    frame->args,
+                    frame->args_count,
+                    true,
+                    config);
+        }
+    }
+
+    if(success)
+    {
+        const char *const *items =
+            (const char *const *)candidates.data;
+
+        for(size_t i = 0; i < candidates.size; i++)
+        {
+            if(!aparse__completion_write_candidate(file, prefix, items[i]))
+            {
+                APARSE__ERROR("aparse", "failed to write completion candidate");
+                break;
+            }
+        }
+    }
+    else
+    {
+        APARSE__ERROR("aparse", "failed to allocate completion candidates");
+    }
+
+    aparse_destroy_array(&candidates, config);
+}
+
+void aparse_print_completion(
+        const aparse_result_t *result,
+        const char *prefix,
+        const aparse_config_t *config)
+{
+    aparse__print_completion_to_file(stdout, result, prefix, config);
+}

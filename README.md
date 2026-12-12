@@ -259,6 +259,76 @@ Selected subcommands are available in `aparse_result_t.subcommand_root.children`
 
 `APARSE_EZ_EXTENSION(...)` splices an argument array into the enclosing scope; it does not create a subcommand boundary.
 
+### Shell completion
+
+An argument can provide dynamic value candidates through `completion_fn`. The
+callback receives the same `verify.userdata` used by `verify_fn`, plus the
+argument, the current prefix, and an emitter for candidate strings:
+
+```c
+typedef struct {
+    const char *const *values;
+    size_t count;
+} format_set_t;
+
+static const char *const formats[] = {"json", "yaml"};
+static format_set_t format_set = {
+    formats, sizeof(formats) / sizeof(formats[0])
+};
+static char *format = NULL;
+
+static bool complete_formats(
+    void *userdata,
+    const aparse_argument_t *arg,
+    const char *prefix,
+    aparse_completion_emit_fn emit,
+    void *emit_userdata)
+{
+    const format_set_t *set = userdata;
+    size_t i;
+
+    (void)arg;
+    (void)prefix;
+
+    for(i = 0; i < set->count; i++)
+    {
+        if(!emit(emit_userdata, set->values[i]))
+            return false;
+    }
+
+    return true;
+}
+
+static const aparse_argument_t args[] = {
+    {
+        .kind = APARSE_ARGUMENT_OPTION,
+        .type = APARSE_TYPE_STRING,
+        .longopt = "--format",
+        .out_val = &format,
+        .size = APARSE_STRING_UNBOUNDED,
+        .verify = { .userdata = &format_set },
+        .completion_fn = complete_formats
+    }
+};
+```
+
+The callback may generate candidates dynamically (for example, from the
+filesystem or application state). Emit complete candidate values; aparse filters
+them against the current prefix. Return `false` if candidate generation fails.
+The callback receives `verify.userdata` even when `verify_fn` is NULL, so the
+same application context can be shared by validation and completion.
+
+After parsing all complete words before the cursor, call
+`aparse_print_completion(&result, current_word, &config)`. It discovers options
+and subcommands from the parsed scope chain, including definitions inside
+`APARSE_ARGUMENT_EXTENSION`, and writes NUL-delimited candidates to stdout.
+Generate Bash registration code with `--completion-script=bash`, then activate
+it in the current shell with:
+
+```bash
+eval "$(myapp --completion-script=bash)"
+```
+
 ## Parsing APIs
 
 ### Parse `argv`
@@ -294,6 +364,7 @@ The Windows parser supports quoted arguments and backslash rules used for Window
 - `malloc`, `realloc`, and `free`
 - Help: `-h` and `--help`
 - Version: `-v` and `--version`
+- Completion script: `--completion-script SHELL` (Bash)
 
 A custom `aparse_config_t` can set its own help and version spellings, allocator callbacks, and allocator userdata. The `realloc` and `free` callbacks are required. When `malloc` is omitted, allocation falls back to `realloc(userdata, NULL, size)`.
 

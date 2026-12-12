@@ -86,6 +86,9 @@ const aparse_config_t aparse_default_config =
     .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].shortopt = "-v",
     .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].longopt = "--version",
     .builtin_actions[APARSE_BUILTIN_ACTION_VERSION].help = "show program's version number and exit",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].longopt = "--completion-script",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].metavar = "SHELL",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].help = "generate shell completion script",
     .space_per_indent = APARSE__SPACE_PER_INDENT
 };
 

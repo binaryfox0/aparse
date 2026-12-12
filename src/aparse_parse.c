@@ -179,7 +179,10 @@ static aparse__matched_argument_t aparse__match_arg(
     {
         const aparse_builtin_action_t *builtin = &config->builtin_actions[i];
         if(aparse__match_arg_single(
-                    builtin->shortopt, builtin->longopt, carg, false))
+                    builtin->shortopt,
+                    builtin->longopt,
+                    carg,
+                    i == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT))
         {
             matched.arg = APARSE__ARG((uintptr_t)(i + 1));
             return matched;
@@ -478,6 +481,8 @@ static aparse_error_t aparse__check_required_impl(
 
         *missing = true;
         result->user_error = APARSE_UERR_MISSING_POSITIONAL;
+        if(!result->arg)
+            result->arg = arg;
 
         name = aparse__positional_name(arg);
         rc = aparse__array_append(
@@ -537,10 +542,13 @@ static aparse_error_t aparse__parse_recursive(
     if(rc != APARSE_ERR_OK)
         return rc;
 
-    persistent->stack[persistent->depth++] = (aparse_stack_frame_t){ 
-        .args = args, 
-        .args_count = args_count 
+    persistent->stack[persistent->depth] = (aparse_stack_frame_t){
+        .args = args,
+        .args_count = args_count
     };
+    result->stack[persistent->depth] = persistent->stack[persistent->depth];
+    result->stack_frame_count = persistent->depth + 1;
+    persistent->depth++;
 
     while(persistent->current_idx < persistent->argc)
     {
@@ -579,13 +587,95 @@ static aparse_error_t aparse__parse_recursive(
 
         if(aparse__arg_is_special(arg))
         {
-            const aparse_stack_frame_t *top = &persistent->stack[persistent->depth - 1];
+            const aparse_stack_frame_t *top =
+                &persistent->stack[persistent->depth - 1];
 
             result->user_error = APARSE_UERR_BUILTIN_ACTION;
-            result->builtin_action = (aparse_builtin_action_kind_t)((uintptr_t)arg - 1);
+            result->builtin_action =
+                (aparse_builtin_action_kind_t)((uintptr_t)arg - 1);
+            result->builtin_action_name =
+                config->builtin_actions[result->builtin_action].longopt ?
+                    config->builtin_actions[result->builtin_action].longopt :
+                    config->builtin_actions[result->builtin_action].shortopt;
+
+            if(result->builtin_action ==
+                    APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+            {
+                aparse_argument_t completion_args = {0};
+                const char *completion_name = NULL;
+                const char *completion_value = NULL;
+                const char *equal = NULL;
+
+                completion_args.shortopt =
+                    config->builtin_actions[result->builtin_action].shortopt;
+                completion_args.longopt =
+                    config->builtin_actions[result->builtin_action].longopt;
+                completion_args.kind = APARSE_ARGUMENT_OPTION;
+                completion_args.type = APARSE_TYPE_STRING;
+                completion_args.size = APARSE_STRING_UNBOUNDED;
+                completion_args.out_val = &completion_name;
+
+                equal = strchr(carg, '=');
+                if(equal)
+                {
+                    completion_value = equal + 1;
+                }
+                else if(persistent->current_idx < persistent->argc)
+                {
+                    completion_value =
+                        persistent->argv[persistent->current_idx++];
+                }
+
+                if(!completion_value)
+                {
+                    result->expected_count = 1;
+                    rc = aparse__value_error(
+                            result,
+                            &completion_args,
+                            NULL,
+                            APARSE_UERR_MISSING_VALUE);
+                }
+                else
+                {
+                    rc = aparse__process_primitive(
+                            &completion_args,
+                            completion_value,
+                            result);
+                }
+
+                if(rc != APARSE_ERR_OK)
+                {
+                    /* The temporary descriptor is out of scope after this
+                     * block. Preserve a stable built-in action marker. */
+                    result->arg = APARSE__ARG(
+                            (uintptr_t)(result->builtin_action + 1));
+                    result->arg_count = 0;
+                    result->stack_frame_count = 0;
+                    break;
+                }
+
+                if(strcmp(completion_name, "bash") == 0)
+                {
+                    result->completion_kind = APARSE_COMPLETION_BASH;
+                }
+                else
+                {
+                    result->user_error = APARSE_UERR_VERIFICATION;
+                    result->verification_error =
+                        "expected one of: bash";
+                    result->value = completion_name;
+                    result->arg = APARSE__ARG(
+                            (uintptr_t)(result->builtin_action + 1));
+                    result->arg_count = 0;
+                    result->stack_frame_count = 0;
+                    rc = APARSE_ERR_USER;
+                    break;
+                }
+            }
+
             result->arg = top->args;
             result->arg_count = top->args_count;
-            memcpy(result->stack, persistent->stack, 
+            memcpy(result->stack, persistent->stack,
                     sizeof(result->stack[0]) * persistent->depth);
             result->stack_frame_count = persistent->depth;
             rc = APARSE_ERR_USER;
@@ -716,6 +806,7 @@ aparse_error_t aparse_parse_from_argv(
     persistent.argv = argv;
     persistent.current_idx = 1;
     memset(result, 0, sizeof(*result));
+    result->program = argv[0];
     return aparse__parse_recursive(args, args_count, 
             &result->subcommand_root, config, &persistent, result);
 }
