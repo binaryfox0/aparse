@@ -27,27 +27,73 @@ bool aparse_enum_name_to_value(
     return false;
 }
 
-aparse_verify_result_t aparse_verify_enum(
-        void *userdata,
+bool aparse_verify_enum(
         const aparse_argument_t *arg,
-        const void *value)
+        const void *value,
+        char *out_errmsg,
+        size_t errmsg_size,
+        void *userdata)
 {
     const aparse_enum_t *enumeration = userdata;
-    const char *string_value = arg->size == APARSE_STRING_UNBOUNDED ? 
-        *(const char * const *)value : value;
+
+    const char *string = arg->size == APARSE_STRING_UNBOUNDED
+        ? *(const char * const *)value
+        : value;
+
+    if(!string || !enumeration)
+        return false;
+
+    /* Check whether the value is valid. */
+    for(size_t i = 0; i < enumeration->count; i++)
+    {
+        const char *name = enumeration->values[i].name;
+
+        if(name && strcmp(string, name) == 0)
+            return true;
+    }
+
+    /* Build error message. */
+    if(!out_errmsg || errmsg_size == 0)
+        return false;
+
+    size_t offset = 0;
+
+#define APPEND(str, len) do { \
+        size_t n = (len); \
+        size_t available = errmsg_size - offset - 1; \
+        if(n > available) n = available; \
+        memcpy(out_errmsg + offset, (str), n); \
+        offset += n; \
+        out_errmsg[offset] = '\0'; \
+    } while(0)
+
+    static const char prefix[] = "invalid enum value: ";
+
+    out_errmsg[0] = '\0';
+    APPEND(prefix, sizeof(prefix) - 1);
+    APPEND(string, strlen(string));
+
+    APPEND("; expected one of: ", sizeof("; expected one of: ") - 1);
+
+    bool first = true;
 
     for(size_t i = 0; i < enumeration->count; i++)
     {
-        const aparse_enum_value_t *enum_value = 
-                &enumeration->values[i];
+        const char *name = enumeration->values[i].name;
 
-        if(!enum_value->name)
+        if(!name)
             continue;
 
-        if(strcmp(string_value, enum_value->name) == 0)
-            return NULL;
+        if(!first)
+            APPEND(", ", 2);
+
+        APPEND(name, strlen(name));
+        first = false;
     }
-    return enumeration->verify_errmsg;
+
+#undef APPEND
+
+    return false;
 }
 
 bool aparse_completion_enum(

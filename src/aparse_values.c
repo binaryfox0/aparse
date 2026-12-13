@@ -305,11 +305,15 @@ aparse_error_t aparse__process_primitive(
 
     if(rc == APARSE_ERR_OK && arg->verify_fn)
     {
-        result->verification_error = arg->verify_fn(
-                arg->userdata, arg, arg->out_val);
-        if(result->verification_error)
+        char errmsg[APARSE_ERROR_MESSAGE_SIZE] = {0};
+        if(!arg->verify_fn(arg, arg->out_val, 
+                    errmsg, sizeof(errmsg), 
+                    arg->userdata))
+        {
+            strcpy(result->verification_error, errmsg);
             return aparse__value_error(result, arg, carg,
                     APARSE_UERR_VERIFICATION);
+        }
     }
 
     return rc;

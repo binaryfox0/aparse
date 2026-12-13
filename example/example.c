@@ -60,36 +60,6 @@ static aparse_verify_result_t verify_uint_range(
     return NULL;
 }
 
-static aparse_verify_result_t verify_string_choice(
-        void *userdata,
-        const aparse_argument_t *argument,
-        const void *value)
-{
-    const choice_set_t *choices = (const choice_set_t *)userdata;
-    const char *const string = *(char *const *)value;
-    size_t i;
-
-    (void)argument;
-
-    for(i = 0; i < choices->count; i++)
-    {
-        const char *candidate = choices->values[i];
-        const char *a = string;
-        const char *b = candidate;
-
-        while(*a && *a == *b)
-        {
-            a++;
-            b++;
-        }
-
-        if(*a == '\0' && *b == '\0')
-            return NULL;
-    }
-
-    return choices->error;
-}
-
 static bool complete_string_choice(
         void *userdata,
         const aparse_argument_t *argument,

@@ -197,16 +197,19 @@ bool aparse_enum_name_to_value(
  * ========================================================================= */
 
 typedef struct aparse_argument aparse_argument_t;
-typedef const char *aparse_verify_result_t;
-typedef aparse_verify_result_t (*aparse_verify_fn)(
-        void *userdata,
+typedef bool (*aparse_verify_fn)(
         const aparse_argument_t *arg,
-        const void *value);
+        const void *value,
+        char *out_errmsg,
+        size_t errmsg_size,
+        void *userdata);
 
-aparse_verify_result_t aparse_verify_enum(
-        void *userdata,
+bool aparse_verify_enum(
         const aparse_argument_t *arg,
-        const void *value);
+        const void *value,
+        char *out_errmsg,
+        size_t errmsg_size,
+        void *userdata);
 
 /* Completion callbacks emit complete candidate strings through emit_fn.
  * The emitter filters candidates by prefix and handles shell output encoding.
@@ -601,6 +604,8 @@ typedef struct
     aparse_completion_shell_t shell;
 } aparse_completion_t;
 
+#define APARSE_ERROR_MESSAGE_SIZE 512
+
 /*
  * Parse outputs and diagnostics. argv strings and argument definitions are
  * borrowed; dynamically allocated arrays and the selected command tree belong
@@ -625,7 +630,7 @@ typedef struct
 {
     /* User outcome and associated details. */
     aparse_user_error_t user_error;
-    const char *verification_error;
+    char verification_error[APARSE_ERROR_MESSAGE_SIZE];
     size_t expected_count;
 
     /* Argument or command associated with the outcome. */
