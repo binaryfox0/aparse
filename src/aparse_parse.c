@@ -563,11 +563,7 @@ static aparse_error_t aparse__check_required(
     return missing ? APARSE_ERR_USER : APARSE_ERR_OK;
 }
 
-static aparse_argument_t *aparse__argument_deep_copy(
-        const aparse_argument_t *source_args)
-{
-    return NULL;
-}
+
 
 static aparse_error_t aparse__parse_recursive(
         const aparse_argument_t *args,
@@ -1108,7 +1104,8 @@ aparse_error_t aparse_parse_from_win32_cmdline(
 
     aparse__parse_win32_cmdline(
             cmdline_copy, argv, token_storage,
-            &parsed_argument_count, &parsed_character_count);
+            &parsed_argument_count, 
+            &parsed_character_count);
     if(parsed_argument_count != argument_count ||
        parsed_character_count != character_count)
     {

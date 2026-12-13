@@ -157,6 +157,11 @@ APARSE__PRINTF(3, 4) void aparse__log(
 void *aparse__malloc(
         const aparse_config_t *config, 
         const size_t size);
+
+void *aparse__calloc(
+        const aparse_config_t *config, 
+        const size_t nmemb,
+        const size_t size);
         
 void *aparse__realloc(
         const aparse_config_t *config, 

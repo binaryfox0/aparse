@@ -37,6 +37,23 @@ void *aparse__malloc(
     return alloc->malloc ? alloc->malloc(alloc->userdata, size) :
         (alloc->realloc ? alloc->realloc(alloc->userdata, NULL, size) : NULL);
 }
+
+void *aparse__calloc(
+        const aparse_config_t *config, 
+        const size_t nmemb,
+        const size_t size)
+{
+    void *ptr = NULL;
+    size_t realsize = 0;
+
+    realsize = nmemb * size;
+    ptr = aparse__malloc(config, realsize);
+    if(!ptr)
+        return NULL;
+
+    memset(ptr, 0, realsize);
+    return ptr;
+}
         
 void *aparse__realloc(
         const aparse_config_t *config, 

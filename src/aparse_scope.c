@@ -71,16 +71,15 @@ aparse_error_t aparse__scope_create(
         return APARSE_ERR_SIZE_OVERFLOW;
     }
 
-    out_scope->states = aparse__malloc(
-            config, sizeof(*out_scope->states) * args_total_count);
+    out_scope->states = aparse__calloc(
+            config,
+            args_total_count,
+            sizeof(*out_scope->states));
     if(!out_scope->states)
     {
         memset(out_scope, 0, sizeof(*out_scope));
         return APARSE_ERR_OUT_OF_MEMORY;
     }
-
-    memset(out_scope->states, 0,
-            sizeof(*out_scope->states) * args_total_count);
 
     return APARSE_ERR_OK;
 }
