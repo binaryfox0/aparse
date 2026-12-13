@@ -93,7 +93,8 @@ const aparse_config_t aparse_default_config =
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].metavar = "SHELL",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].help = "generate shell completion candidates",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].hidden = true,
-    .space_per_indent = APARSE__SPACE_PER_INDENT
+    .space_per_indent = APARSE__SPACE_PER_INDENT,
+    .start_idx = 1
 };
 
 /* ========================================================================= */

@@ -1,5 +1,7 @@
 #include <aparse/aparse.h>
 
+#include <string.h>
+
 #include "aparse_internal.h"
 
 bool aparse_enum_name_to_value(
@@ -52,47 +54,52 @@ bool aparse_verify_enum(
             return true;
     }
 
-    /* Build error message. */
-    if(!out_errmsg || errmsg_size == 0)
-        return false;
-
-    size_t offset = 0;
-
-#define APPEND(str, len) do { \
-        size_t n = (len); \
-        size_t available = errmsg_size - offset - 1; \
-        if(n > available) n = available; \
-        memcpy(out_errmsg + offset, (str), n); \
-        offset += n; \
-        out_errmsg[offset] = '\0'; \
-    } while(0)
-
-    static const char prefix[] = "invalid enum value: ";
-
-    out_errmsg[0] = '\0';
-    APPEND(prefix, sizeof(prefix) - 1);
-    APPEND(string, strlen(string));
-
-    APPEND("; expected one of: ", sizeof("; expected one of: ") - 1);
-
-    bool first = true;
-
-    for(size_t i = 0; i < enumeration->count; i++)
+    /* prioritize user-supplied error message */
+    if(enumeration->verify_errmsg)
     {
-        const char *name = enumeration->values[i].name;
-
-        if(!name)
-            continue;
-
-        if(!first)
-            APPEND(", ", 2);
-
-        APPEND(name, strlen(name));
-        first = false;
+        snprintf(out_errmsg, errmsg_size, "%s", enumeration->verify_errmsg);
+        return false;
     }
+    
 
-#undef APPEND
+    {
+        size_t offset = 0;
 
+    #define APPEND(str, len) do { \
+            size_t n = (len); \
+            size_t available = errmsg_size - offset - 1; \
+            if(n > available) n = available; \
+            memcpy(out_errmsg + offset, (str), n); \
+            offset += n; \
+            out_errmsg[offset] = '\0'; \
+        } while(0)
+
+        static const char prefix[] = "invalid enum value: ";
+
+        out_errmsg[0] = '\0';
+        APPEND(prefix, sizeof(prefix) - 1);
+        APPEND(string, strlen(string));
+
+        APPEND("; expected one of: ", sizeof("; expected one of: ") - 1);
+
+        bool first = true;
+
+        for(size_t i = 0; i < enumeration->count; i++)
+        {
+            const char *name = enumeration->values[i].name;
+
+            if(!name)
+                continue;
+
+            if(!first)
+                APPEND(", ", 2);
+
+            APPEND(name, strlen(name));
+            first = false;
+        }
+
+    #undef APPEND
+    }
     return false;
 }
 

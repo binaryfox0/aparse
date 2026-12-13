@@ -184,6 +184,7 @@ typedef struct
 {
     const aparse_enum_value_t *values;
     size_t count;
+    /* error message will be used instead of default, constructed one */
     const char *verify_errmsg;
 } aparse_enum_t;
 
@@ -503,6 +504,7 @@ typedef struct
     avdec_alloc_t alloc;
     aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
     int space_per_indent;
+    int start_idx;
 } aparse_config_t;
 
 extern const aparse_config_t aparse_default_config;

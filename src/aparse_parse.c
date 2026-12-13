@@ -513,7 +513,8 @@ static aparse_error_t aparse__check_required_impl(
            arg->kind != APARSE_ARGUMENT_SUBPARSERS)
             continue;
 
-        if(scope->states[state_idx].processed_count > 0)
+        if(scope->states[state_idx].processed_count > 0 ||
+            (APARSE_NARGS_MODE(arg->nargs) == APARSE_NARGS_MINIMUM && APARSE_NARGS_COUNT(arg->nargs) == 0))
             continue;
 
         /* A positional with a default value is optional. */
@@ -560,6 +561,12 @@ static aparse_error_t aparse__check_required(
         return rc;
 
     return missing ? APARSE_ERR_USER : APARSE_ERR_OK;
+}
+
+static aparse_argument_t *aparse__argument_deep_copy(
+        const aparse_argument_t *source_args)
+{
+    return NULL;
 }
 
 static aparse_error_t aparse__parse_recursive(
@@ -686,7 +693,98 @@ static aparse_error_t aparse__parse_recursive(
                         &completion_value);
                 result->completion.shell = 
                     (aparse_completion_shell_t)completion_value;
-            } else {
+            } 
+            else if(result->builtin_action == APARSE_BUILTIN_ACTION_COMPLETION)
+            {
+                size_t current_word = 0;
+                size_t current_position = 0;
+                const char *cmdline = NULL;
+                const char *word_breaks = NULL;
+                aparse_array_t words = {0};
+                /* template, the arg returned is from here for error printing */
+                static const aparse_argument_t bash_args_template[] =
+                {
+                    {
+                        .kind = APARSE_ARGUMENT_POSITIONAL,
+                        .type = APARSE_TYPE_UINT,
+                        .metavar = "COMP_CWORD",
+                        .help = "current word index"
+                    },
+                    {
+                        .kind = APARSE_ARGUMENT_POSITIONAL,
+                        .type = APARSE_TYPE_UINT,
+                        .metavar = "COMP_POINT",
+                        .help = "current position"
+                    },
+                    {
+                        .kind = APARSE_ARGUMENT_POSITIONAL,
+                        .type = APARSE_TYPE_STRING,
+                        .metavar = "COMP_LINE", 
+                        .help = "command line"
+                    },
+                    {
+                        .kind = APARSE_ARGUMENT_POSITIONAL,
+                        .type = APARSE_TYPE_STRING,
+                        .metavar = "COMP_WORDBREAKS", 
+                        .help = "word breaks"
+                    },
+                    {
+                        .kind = APARSE_ARGUMENT_POSITIONAL,
+                        .type = APARSE_TYPE_STRING,
+                        .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 0),
+                    }
+
+                };
+
+                aparse_argument_t bash_args[APARSE__ARRSZ(bash_args_template)] = {0};
+                memcpy(bash_args, bash_args_template, sizeof(bash_args));
+                bash_args[0].out_val = &current_word;
+                bash_args[0].size = sizeof(current_word);
+                bash_args[1].out_val = &current_position;
+                bash_args[1].size = sizeof(current_position);
+                bash_args[2].out_val = &cmdline;
+                bash_args[3].out_val = &word_breaks;
+                bash_args[4].out_val = &words;
+
+                aparse_argument_t shell_args[] = 
+                {
+                    APARSE_EZ_SUBPARSER("bash", "shell completion for bash", bash_args)
+                };
+                aparse_argument_t completion_args[] =
+                {
+                    APARSE_EZ_SUBPARSERS("shell", shell_args)
+                };
+
+                aparse_result_t completion_result = {0};
+                aparse_config_t completion_config = aparse_default_config;
+                completion_config.start_idx = (int)persistent->current_idx;;
+                aparse_error_t parse_rc = aparse_parse_from_argv(
+                        (int)persistent->argc, persistent->argv, 
+                        completion_args, APARSE__ARRSZ(completion_args), 
+                        &completion_config, &completion_result);
+
+                if(parse_rc != APARSE_ERR_OK)
+                {
+                    const aparse_argument_t *stack_top = completion_result.stack[completion_result.stack_frame_count - 1].args;
+                    size_t count = completion_result.stack[completion_result.stack_frame_count - 1].args_count;
+                    for(size_t i = 0; i < count; i++)
+                    {
+                        if(completion_result.arg == &stack_top[i])
+                        {
+                            completion_result.arg = &bash_args_template[i];
+                            break;
+                        }
+                    }
+                    *result = completion_result;
+                } else {
+
+                }
+                
+                // aparse_print_error(&completion_result, &completion_config);
+                // aparse_destroy_result(&completion_result, &completion_config);
+            }
+            else
+            {
                 result->arg = top->args;
                 result->arg_count = top->args_count;
                 memcpy(result->stack, persistent->stack,
@@ -802,7 +900,6 @@ static aparse_error_t aparse__parse_recursive(
 /* MARK: Parsing API                                                         */
 /* ========================================================================= */
 
-
 aparse_error_t aparse_parse_from_argv(
         const int argc,
         char *const *argv,
@@ -819,7 +916,7 @@ aparse_error_t aparse_parse_from_argv(
 
     persistent.argc = (size_t)argc;
     persistent.argv = argv;
-    persistent.current_idx = 1;
+    persistent.current_idx = (size_t)config->start_idx;
     memset(result, 0, sizeof(*result));
     result->program = argv[0];
     return aparse__parse_recursive(args, args_count, 

@@ -45,19 +45,24 @@ typedef struct
     const char *error;
 } choice_set_t;
 
-static aparse_verify_result_t verify_uint_range(
-        void *userdata,
-        const aparse_argument_t *argument,
-        const void *value)
+static bool verify_uint_range(
+    const aparse_argument_t *argument,
+    const void *value,
+    char *out_errmsg,
+    size_t errmsg_size,
+    void *userdata)
 {
     const uint32_t number = *(const uint32_t *)value;
     (void)userdata;
     (void)argument;
 
     if(number > 3)
-        return "expected optimization level from 0 to 3";
+    {
+        snprintf(out_errmsg, errmsg_size, "expected optimization level from 0 to 3");
+        return false;
+    }
 
-    return NULL;
+    return true;
 }
 
 static bool complete_string_choice(
@@ -278,25 +283,39 @@ int main(int argc, char **argv)
     double stop_timeout = 30.0;
     bool wait = false;
 
-    static const char *const color_values[] = {"auto", "always", "never"};
-    static const char *const network_formats[] = {"table", "json", "yaml"};
-    static const char *const service_formats[] = {"table", "json"};
-    static const char *const optimization_values[] = {"0", "1", "2", "3"};
-    static choice_set_t optimization_choices = {
-        optimization_values, ARRSZ(optimization_values),
-        "expected optimization level from 0 to 3"
+    static aparse_enum_value_t color_values[] = {
+        { .name = "auto" },
+        { .name = "always" },
+        { .name = "never" }
     };
-    static choice_set_t color_choices = {
-        color_values, ARRSZ(color_values),
-        "expected color policy: auto, always, or never"
+
+    static aparse_enum_value_t network_format_values[] = {
+        { .name = "table" },
+        { .name = "json" },
+        { .name = "yaml" }
     };
-    static choice_set_t network_format_choices = {
-        network_formats, ARRSZ(network_formats),
-        "expected format: table, json, or yaml"
+
+    static aparse_enum_value_t service_format_values[] = {
+        { .name = "table" },
+        { .name = "json" }
     };
-    static choice_set_t service_format_choices = {
-        service_formats, ARRSZ(service_formats),
-        "expected format: table or json"
+
+    static aparse_enum_t color_enums = {
+        .values = color_values,
+        .count = ARRSZ(color_values),
+        .verify_errmsg = "expected color policy: auto, always, or never"
+    };
+
+    static aparse_enum_t network_format_enums = {
+        .values = network_format_values,
+        .count = ARRSZ(network_format_values),
+        .verify_errmsg = "expected format: table, json, or yaml"
+    };
+
+    static aparse_enum_t service_format_enums = {
+        .values = service_format_values,
+        .count = ARRSZ(service_format_values),
+        .verify_errmsg = "expected format: table or json"
     };
 
     /* ---------------------------------------------------------------------
@@ -381,8 +400,8 @@ int main(int argc, char **argv)
             .size = sizeof(optimization),
             .default_val = APARSE_PTR(uint32_t, 2),
             .verify_fn = verify_uint_range,
-            .userdata = &optimization_choices,
-            .completion_fn = complete_string_choice,
+            // .userdata = &optimization_choices,
+            // .completion_fn = complete_string_choice,
             .help = "Optimization level (0-3)"
         },
         APARSE_EZ_FLAG(
@@ -420,8 +439,8 @@ int main(int argc, char **argv)
             .out_val = &network_format,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "table"),
-            .verify_fn = verify_string_choice,
-            .userdata = &network_format_choices,
+            .verify_fn = aparse_verify_enum,
+            .userdata = &network_format_enums,
             .completion_fn = complete_string_choice,
             .help = "Output format"
         },
@@ -504,8 +523,8 @@ int main(int argc, char **argv)
             .out_val = &service_list_format,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "table"),
-            .verify_fn = verify_string_choice,
-            .userdata = &service_format_choices,
+            .verify_fn = aparse_verify_enum,
+            .userdata = &service_format_enums,
             .completion_fn = complete_string_choice,
             .help = "Output format"
         }
@@ -586,8 +605,8 @@ int main(int argc, char **argv)
             .out_val = &color,
             .size = APARSE_STRING_UNBOUNDED,
             .default_val = APARSE_PTR(const char *, "auto"),
-            .verify_fn = verify_string_choice,
-            .userdata = &color_choices,
+            .verify_fn = aparse_verify_enum,
+            .userdata = &color_enums,
             .completion_fn = complete_string_choice,
             .help = "Color output policy"
         },
@@ -620,10 +639,6 @@ int main(int argc, char **argv)
      * - add_argument_group: no named help-group field.
      * - mutually_exclusive_group: --debug and --release are independent flags.
      */
-
-    if(argc > 1 && strcmp(argv[1], "__complete") == 0)
-        return example_handle_completion(
-                argc, argv, args, ARRSZ(args), &config);
 
     rc = aparse_parse_from_argv(
         argc, argv,

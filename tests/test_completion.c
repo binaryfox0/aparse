@@ -122,8 +122,7 @@ TEST test_completion_script_missing_value_uses_builtin_marker(void)
 
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
-    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT + 1u,
-            (uintptr_t)result.arg);
+    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, (uintptr_t)result.arg);
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();
 }
@@ -148,10 +147,9 @@ TEST test_completion_script_invalid_value_uses_builtin_marker(void)
 
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_UERR_VERIFICATION, result.user_error);
-    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT + 1u,
-            (uintptr_t)result.arg);
+    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, (uintptr_t)result.arg);
     ASSERT_STR_EQ("fish", result.value);
-    ASSERT_STR_EQ("--completion-script", result.builtin_action_name);
+    ASSERT_EQ(APARSE_COMPLETION_NONE, result.completion.shell);
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();
 }
