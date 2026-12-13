@@ -174,17 +174,6 @@ typedef enum
 } aparse_action_t;
 
 
-/* =========================================================================
- * Argument verification
- * ========================================================================= */
-
-typedef struct aparse_argument aparse_argument_t;
-typedef const char *aparse_verify_result_t;
-typedef aparse_verify_result_t (*aparse_verify_fn)(
-        void *userdata,
-        const aparse_argument_t *arg,
-        const void *value);
-
 typedef struct
 {
     const char *name;
@@ -202,6 +191,17 @@ bool aparse_enum_name_to_value(
         const aparse_enum_t *enumeration,
         const char *name,
         intmax_t *out_value);
+
+/* =========================================================================
+ * Argument verification
+ * ========================================================================= */
+
+typedef struct aparse_argument aparse_argument_t;
+typedef const char *aparse_verify_result_t;
+typedef aparse_verify_result_t (*aparse_verify_fn)(
+        void *userdata,
+        const aparse_argument_t *arg,
+        const void *value);
 
 aparse_verify_result_t aparse_verify_enum(
         void *userdata,
@@ -600,6 +600,7 @@ typedef struct
 {
     aparse_completion_shell_t shell;
 } aparse_completion_t;
+
 /*
  * Parse outputs and diagnostics. argv strings and argument definitions are
  * borrowed; dynamically allocated arrays and the selected command tree belong
@@ -636,7 +637,6 @@ typedef struct
     size_t stack_frame_count;
 
     aparse_builtin_action_kind_t builtin_action;
-    const char *builtin_action_name;
     aparse_completion_t completion;
 
     /* Borrowed argv[0]. For Win32 command-line parsing this points into
@@ -729,7 +729,8 @@ void aparse_print_usage(
 /* Print the diagnostic corresponding to result->user_error, using the same
  * configured output stream as usage/help output. */
 void aparse_print_error(
-        const aparse_result_t *result);
+        const aparse_result_t *result,
+        const aparse_config_t *config);
 
 /* Print help for result->arg/result->arg_count when that context is present,
  * using the same configured output stream as usage output. */

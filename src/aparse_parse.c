@@ -634,16 +634,29 @@ static aparse_error_t aparse__parse_recursive(
             result->user_error = APARSE_UERR_BUILTIN_ACTION;
             result->builtin_action =
                 (aparse_builtin_action_kind_t)(uintptr_t)arg;
-            result->builtin_action_name =
-                config->builtin_actions[result->builtin_action].longopt ?
-                    config->builtin_actions[result->builtin_action].longopt :
-                    config->builtin_actions[result->builtin_action].shortopt;
 
             if(result->builtin_action ==
                     APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
             {
+                static aparse_enum_value_t shell_enum_values[APARSE_COMPLETION_COUNT] =
+                {
+                    [APARSE_COMPLETION_BASH] =
+                    {
+                        .name = "bash",
+                        .value = APARSE_COMPLETION_BASH
+                    }
+                };
+
+                static aparse_enum_t shell_enum =
+                {
+                    .values = shell_enum_values,
+                    .count = APARSE__ARRSZ(shell_enum_values),
+                    .verify_errmsg = "unsupported shell completion mode"
+                };
+
                 aparse_argument_t completion_args = {0};
                 const char *completion_name = NULL;
+                intmax_t completion_value = 0;
 
                 completion_args.shortopt =
                     config->builtin_actions[result->builtin_action].shortopt;
@@ -653,16 +666,26 @@ static aparse_error_t aparse__parse_recursive(
                 completion_args.type = APARSE_TYPE_STRING;
                 completion_args.size = APARSE_STRING_UNBOUNDED;
                 completion_args.out_val = &completion_name;
+                completion_args.verify_fn = aparse_verify_enum;
+                completion_args.userdata = &shell_enum;
                 matched_arg.arg = &completion_args;
 
                 rc = aparse__process_multi(
-                        &matched_arg, carg, config, &scope, persistent, result);
+                        &matched_arg, carg, config, 
+                        &scope, persistent, result);
                 if(rc != APARSE_ERR_OK)
                 {
                     if(result->arg == &completion_args)
                         result->arg = APARSE__ARG(result->builtin_action);
                     break;
                 }
+                
+                /* don't need to check the retval since verify already checked */
+                aparse_enum_name_to_value(
+                        &shell_enum, completion_name,
+                        &completion_value);
+                result->completion.shell = 
+                    (aparse_completion_shell_t)completion_value;
             } else {
                 result->arg = top->args;
                 result->arg_count = top->args_count;

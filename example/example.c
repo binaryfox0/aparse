@@ -685,7 +685,7 @@ int main(int argc, char **argv)
     else if(rc != APARSE_ERR_OK)
     {
         if(rc == APARSE_ERR_USER)
-            aparse_print_error(&result);
+            aparse_print_error(&result, &config);
         else
             fprintf(stderr, "error: %s\n", aparse_strerror(rc));
     }

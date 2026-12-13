@@ -118,6 +118,8 @@ typedef struct
 /* MARK: Shared internal functions                                           */
 /* ========================================================================= */
 
+#define APARSE__ARRSZ(arr) (sizeof((arr)) / sizeof((arr)[0]))
+
 bool aparse__config_is_valid(const aparse_config_t *config);
 const char *aparse__positional_name(const aparse_argument_t *arg);
 bool aparse__arg_is_array(const aparse_argument_t *arg);
