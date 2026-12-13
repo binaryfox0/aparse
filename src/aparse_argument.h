@@ -23,9 +23,13 @@ void aparse__args_deep_free(
         const size_t args_count,
         const aparse_config_t *config);
 
-const aparse_argument_t *aparse__arg_find(
+const aparse_argument_t *aparse__arg_find_by_name(
         const aparse_argument_t *args,
         size_t args_count,
         const char *name);
+
+size_t aparse__args_count(
+        const aparse_argument_t *args,
+        const size_t args_count);
 
 #endif /* APARSE_ARGUMENT_H */

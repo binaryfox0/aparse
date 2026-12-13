@@ -72,7 +72,7 @@ aparse_argument_t *aparse__args_deep_copy(
     return out;
 }
 
-const aparse_argument_t *aparse__arg_find(
+const aparse_argument_t *aparse__arg_find_by_name(
         const aparse_argument_t *args,
         size_t args_count,
         const char *name)
@@ -85,7 +85,7 @@ const aparse_argument_t *aparse__arg_find(
     {
         if(aparse__arg_contain_subargs(&args[i]))
         {
-            const aparse_argument_t *result = aparse__arg_find(
+            const aparse_argument_t *result = aparse__arg_find_by_name(
                     args[i].children, args[i].children_count,
                     name);
             if(result)
@@ -93,11 +93,30 @@ const aparse_argument_t *aparse__arg_find(
         }
 
         if(
-                strcmp(args[i].metavar, name) == 0 ||
-                strcmp(args[i].shortopt, name) == 0 ||
-                strcmp(args[i].longopt, name) == 0)
+                aparse__strequal(args[i].metavar, name) ||
+                aparse__strequal(args[i].shortopt, name) ||
+                aparse__strequal(args[i].longopt, name))
             return &args[i];
     }
 
     return NULL;
+}
+
+size_t aparse__args_count(
+        const aparse_argument_t *args,
+        const size_t args_count)
+{
+    size_t count = 0;
+    for(size_t i = 0; i < args_count; i++)
+    {
+        if(args[i].kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            count += aparse__args_count(
+                    args[i].children, 
+                    args[i].children_count);
+        }
+        else
+            count++;
+    }
+    return count;
 }

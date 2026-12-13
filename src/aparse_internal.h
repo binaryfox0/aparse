@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "aparse_argument.h"
 
 /* ========================================================================= */
 /* MARK: Portability macros                                                  */
@@ -171,5 +172,9 @@ void *aparse__realloc(
 void aparse__free(
         const aparse_config_t *config, 
         void *ptr);
+
+bool aparse__strequal(
+        const char *s1, 
+        const char *s2);
 
 #endif /* APARSE_INTERNAL_H */

@@ -20,7 +20,7 @@ bool aparse_enum_name_to_value(
         if(!enum_value->name)
             continue;
 
-        if(strcmp(name, enum_value->name) == 0)
+        if(aparse__strequal(name, enum_value->name))
         {
             *out_value = enum_value->value;
             return true;
@@ -50,7 +50,7 @@ bool aparse_verify_enum(
     {
         const char *name = enumeration->values[i].name;
 
-        if(name && strcmp(string, name) == 0)
+        if(name && aparse__strequal(string, name))
             return true;
     }
 
@@ -65,14 +65,14 @@ bool aparse_verify_enum(
     {
         size_t offset = 0;
 
-    #define APPEND(str, len) do { \
-            size_t n = (len); \
-            size_t available = errmsg_size - offset - 1; \
-            if(n > available) n = available; \
-            memcpy(out_errmsg + offset, (str), n); \
-            offset += n; \
-            out_errmsg[offset] = '\0'; \
-        } while(0)
+#define APPEND(str, len) do { \
+        size_t n = (len); \
+        size_t available = errmsg_size - offset - 1; \
+        if(n > available) n = available; \
+        memcpy(out_errmsg + offset, (str), n); \
+        offset += n; \
+        out_errmsg[offset] = '\0'; \
+    } while(0)
 
         static const char prefix[] = "invalid enum value: ";
 
@@ -98,7 +98,7 @@ bool aparse_verify_enum(
             first = false;
         }
 
-    #undef APPEND
+#undef APPEND
     }
     return false;
 }

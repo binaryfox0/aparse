@@ -67,6 +67,7 @@ function(target_add_strict_flags target_name)
 endfunction()
 
 add_library(aparse STATIC 
+    src/aparse_argument.c
     src/aparse_scope.c
     src/aparse_array.c
     src/aparse_output.c

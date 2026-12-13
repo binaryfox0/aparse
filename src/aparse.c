@@ -73,6 +73,13 @@ void aparse__free(
         alloc->free(alloc->userdata, ptr);
 }
 
+bool aparse__strequal(
+        const char *s1, 
+        const char *s2)
+{
+    return s1 && s2 && strcmp(s1, s2) == 0;
+}
+
 
 static void *aparse__default_malloc(void *userdata, size_t size)
 {
