@@ -27,22 +27,6 @@
 #include <string.h>
 #include "aparse_internal.h"
 
-/* count all arguments through all extension arguments */
-static size_t aparse__count_all_args(
-        const aparse_argument_t *args,
-        const size_t args_count)
-{
-    size_t count = 0;
-    for(size_t i = 0; i < args_count; i++)
-    {
-        if(args[i].kind == APARSE_ARGUMENT_EXTENSION)
-            count += aparse__count_all_args(args[i].children, args[i].children_count);
-        else
-            count++;
-    }
-    return count;
-}
-
 aparse_error_t aparse__scope_create(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -56,7 +40,7 @@ aparse_error_t aparse__scope_create(
 
     memset(out_scope, 0, sizeof(*out_scope));
 
-    args_total_count = aparse__count_all_args(args, args_count);
+    args_total_count = aparse__args_count(args, args_count);
 
     out_scope->args = args;
     out_scope->args_count = args_count;
@@ -71,16 +55,15 @@ aparse_error_t aparse__scope_create(
         return APARSE_ERR_SIZE_OVERFLOW;
     }
 
-    out_scope->states = aparse__malloc(
-            config, sizeof(*out_scope->states) * args_total_count);
+    out_scope->states = aparse__calloc(
+            config,
+            args_total_count,
+            sizeof(*out_scope->states));
     if(!out_scope->states)
     {
         memset(out_scope, 0, sizeof(*out_scope));
         return APARSE_ERR_OUT_OF_MEMORY;
     }
-
-    memset(out_scope->states, 0,
-            sizeof(*out_scope->states) * args_total_count);
 
     return APARSE_ERR_OK;
 }

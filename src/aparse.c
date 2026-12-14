@@ -26,6 +26,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include "aparse_completion_priv.h"
 
 #define APARSE__SPACE_PER_INDENT 2
 
@@ -36,6 +37,23 @@ void *aparse__malloc(
     const avdec_alloc_t *alloc = &config->alloc;
     return alloc->malloc ? alloc->malloc(alloc->userdata, size) :
         (alloc->realloc ? alloc->realloc(alloc->userdata, NULL, size) : NULL);
+}
+
+void *aparse__calloc(
+        const aparse_config_t *config, 
+        const size_t nmemb,
+        const size_t size)
+{
+    void *ptr = NULL;
+    size_t realsize = 0;
+
+    realsize = nmemb * size;
+    ptr = aparse__malloc(config, realsize);
+    if(!ptr)
+        return NULL;
+
+    memset(ptr, 0, realsize);
+    return ptr;
 }
         
 void *aparse__realloc(
@@ -54,6 +72,13 @@ void aparse__free(
     const avdec_alloc_t *alloc = &config->alloc;
     if(alloc->free)
         alloc->free(alloc->userdata, ptr);
+}
+
+bool aparse__strequal(
+        const char *s1, 
+        const char *s2)
+{
+    return s1 && s2 && strcmp(s1, s2) == 0;
 }
 
 
@@ -89,7 +114,12 @@ const aparse_config_t aparse_default_config =
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].longopt = "--completion-script",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].metavar = "SHELL",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT].help = "generate shell completion script",
-    .space_per_indent = APARSE__SPACE_PER_INDENT
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].longopt = "__complete",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].metavar = "SHELL",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].help = "generate shell completion candidates",
+    .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].hidden = true,
+    .space_per_indent = APARSE__SPACE_PER_INDENT,
+    .start_idx = 1
 };
 
 /* ========================================================================= */
@@ -194,5 +224,6 @@ void aparse_destroy_result(
     aparse__destroy_subcommand_node(&result->subcommand_root, allocator);
     aparse_destroy_array(&result->strings, allocator);
     aparse__free(allocator, result->cmdline_storage);
+    aparse__destroy_completion(&result->completion, config);
     memset(result, 0, sizeof(*result));
 }

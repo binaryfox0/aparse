@@ -91,25 +91,6 @@ void aparse_get_program_name(
 /* MARK: Argument helpers                                                    */
 /* ========================================================================= */
 
-/* Name used when identifying an argument in diagnostics. */
-static APARSE__INLINE const char *aparse__arg_display_name(
-        const aparse_argument_t *arg)
-{
-    if(!arg)
-        return "";
-
-    if(arg->longopt)
-        return arg->longopt;
-
-    if(arg->shortopt)
-        return arg->shortopt;
-
-    if(arg->metavar)
-        return arg->metavar;
-
-    return "";
-}
-
 /* A small integer-valued arg pointer identifies a built-in action. */
 static APARSE__INLINE bool aparse__result_arg_is_builtin(
         const aparse_result_t *result)
@@ -124,15 +105,28 @@ static APARSE__INLINE bool aparse__result_arg_is_builtin(
 }
 
 static APARSE__INLINE const char *aparse__result_arg_display_name(
-        const aparse_result_t *result)
+        const aparse_result_t *result,
+        const aparse_config_t *config)
 {
+    const char *name = NULL;
     if(!result)
         return "";
 
     if(aparse__result_arg_is_builtin(result))
-        return APARSE__NULL_TO_EMPTY(result->builtin_action_name);
+    {
+        const aparse_builtin_action_t *action = 
+            &config->builtin_actions[(uintptr_t)result->arg];
+        name = action->longopt ? action->longopt : 
+            (action->shortopt ? action->shortopt : 
+             (action->metavar ? action->metavar : ""));
+    } else {
+        const aparse_argument_t *arg = result->arg;
+        name = arg->longopt ? arg->longopt : 
+            (arg->shortopt ? arg->shortopt : 
+             (arg->metavar ? arg->metavar : ""));
+    }
 
-    return aparse__arg_display_name(result->arg);
+    return APARSE__NULL_TO_EMPTY(name);
 }
 
 /* Flags and options are the only arguments with option spellings. */
@@ -806,7 +800,8 @@ static void aparse__print_string_list(
 }
 
 void aparse_print_error(
-        const aparse_result_t *result)
+        const aparse_result_t *result,
+        const aparse_config_t *config)
 {
     char program_name[APARSE__PROGRAM_NAME_MAX] = {0};
 
@@ -821,7 +816,7 @@ void aparse_print_error(
             APARSE__ERROR(
                     program_name,
                     "option '%s' expected %zu value%s.",
-                    aparse__result_arg_display_name(result),
+                    aparse__result_arg_display_name(result, config),
                     result->expected_count,
                     result->expected_count == 1 ? "" : "s");
             break;
@@ -840,7 +835,7 @@ void aparse_print_error(
                     program_name,
                     "value '%s' is too large for argument '%s'",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__result_arg_display_name(result));
+                    aparse__result_arg_display_name(result, config));
             break;
 
         case APARSE_UERR_VALUE_UNDERFLOW:
@@ -848,7 +843,7 @@ void aparse_print_error(
                     program_name,
                     "value '%s' underflows argument '%s'",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__result_arg_display_name(result));
+                    aparse__result_arg_display_name(result, config));
             break;
 
         case APARSE_UERR_VERIFICATION:
@@ -856,7 +851,7 @@ void aparse_print_error(
                     program_name,
                     "invalid value '%s' for '%s': %s",
                     APARSE__NULL_TO_EMPTY(result->value),
-                    aparse__result_arg_display_name(result),
+                    aparse__result_arg_display_name(result, config),
                     APARSE__NULL_TO_EMPTY(result->verification_error));
             break;
 
@@ -1378,6 +1373,8 @@ static void aparse__print_help_options(
         int label_len = 0;
 
         if(!action->shortopt && !action->longopt)
+            continue;
+        if(action->hidden)
             continue;
 
         if(!printed)

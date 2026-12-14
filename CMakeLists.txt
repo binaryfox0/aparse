@@ -67,6 +67,7 @@ function(target_add_strict_flags target_name)
 endfunction()
 
 add_library(aparse STATIC 
+    src/aparse_argument.c
     src/aparse_scope.c
     src/aparse_array.c
     src/aparse_output.c
@@ -74,6 +75,7 @@ add_library(aparse STATIC
     src/aparse_parse.c
     src/aparse_values.c
     src/aparse_utils.c
+    src/aparse_enum.c
     src/aparse.c)
 
 target_include_directories(aparse PUBLIC include)

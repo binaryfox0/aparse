@@ -22,11 +22,23 @@
  * SOFTWARE.
  */
 
-#include "aparse_internal.h"
-#include "aparse_array.h"
-
 #include <stdio.h>
 #include <string.h>
+
+#include "aparse_internal.h"
+#include "aparse_array.h"
+#include "aparse_completion_priv.h"
+
+static const char *aparse__completion_shell_from_string(
+        const aparse_completion_shell_t shell)
+{
+    const char * strings[APARSE_COMPLETION_COUNT] =
+    {
+        [APARSE_COMPLETION_NONE] = "none",
+        [APARSE_COMPLETION_BASH] = "bash"
+    };
+    return strings[shell];
+}
 
 static bool aparse__write_bash_quoted(const char *value)
 {
@@ -127,7 +139,7 @@ void aparse_print_completion_script(const aparse_result_t *result)
         return;
     }
 
-    switch(result->completion_kind)
+    switch(result->completion.shell)
     {
         case APARSE_COMPLETION_BASH:
             aparse__print_bash_completion_script(result);
@@ -136,7 +148,8 @@ void aparse_print_completion_script(const aparse_result_t *result)
         case APARSE_COMPLETION_NONE:
         case APARSE_COMPLETION_COUNT:
         default:
-            APARSE__ERROR("aparse", "unsupported completion shell");
+            APARSE__ERROR("aparse", "unsupported completion shell: \"%s\"", 
+                    aparse__completion_shell_from_string(result->completion.shell));
             break;
     }
 }
@@ -640,8 +653,22 @@ void aparse__print_completion_to_file(
 
 void aparse_print_completion(
         const aparse_result_t *result,
-        const char *prefix,
         const aparse_config_t *config)
 {
-    aparse__print_completion_to_file(stdout, result, prefix, config);
+    const aparse_completion_t *completion = NULL;
+    if(!result || !config)
+        return;
+
+    completion = &result->completion;
+    aparse__print_completion_to_file(stdout, result, 
+            aparse_array_get(&completion->words, const char *, completion->current_word), 
+            config);
+}
+
+void aparse__destroy_completion(
+        aparse_completion_t *completion,
+        const aparse_config_t *config)
+{
+    aparse_destroy_array(&completion->words, config);
+    *completion = (aparse_completion_t){0};
 }

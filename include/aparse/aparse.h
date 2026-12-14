@@ -27,6 +27,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 /* =========================================================================
@@ -115,6 +116,8 @@ typedef struct
     void *userdata;
 } avdec_alloc_t;
 
+#define aparse_array_get(array, type, idx) (((type*)(array)->data)[(idx)])
+
 /* Resizable storage used by APPEND and every non-NONE nargs mode. data holds
  * size elements with capacity slots. Unbounded strings use borrowed const char *
  * elements; other values occupy arg->size bytes per element. */
@@ -173,16 +176,43 @@ typedef enum
 } aparse_action_t;
 
 
+typedef struct
+{
+    const char *name;
+    intmax_t value;
+} aparse_enum_value_t;
+
+typedef struct
+{
+    const aparse_enum_value_t *values;
+    size_t count;
+    /* error message will be used instead of default, constructed one */
+    const char *verify_errmsg;
+} aparse_enum_t;
+
+bool aparse_enum_name_to_value(
+        const aparse_enum_t *enumeration,
+        const char *name,
+        intmax_t *out_value);
+
 /* =========================================================================
  * Argument verification
  * ========================================================================= */
 
 typedef struct aparse_argument aparse_argument_t;
-typedef const char *aparse_verify_result_t;
-typedef aparse_verify_result_t (*aparse_verify_fn)(
-        void *userdata,
+typedef bool (*aparse_verify_fn)(
         const aparse_argument_t *arg,
-        const void *value);
+        const void *value,
+        char *out_errmsg,
+        size_t errmsg_size,
+        void *userdata);
+
+bool aparse_verify_enum(
+        const aparse_argument_t *arg,
+        const void *value,
+        char *out_errmsg,
+        size_t errmsg_size,
+        void *userdata);
 
 /* Completion callbacks emit complete candidate strings through emit_fn.
  * The emitter filters candidates by prefix and handles shell output encoding.
@@ -194,6 +224,13 @@ typedef bool (*aparse_completion_emit_fn)(
         void *userdata,
         const char *candidate);
 typedef bool (*aparse_completion_fn)(
+        void *userdata,
+        const aparse_argument_t *arg,
+        const char *prefix,
+        aparse_completion_emit_fn emit_fn,
+        void *emit_userdata);
+
+bool aparse_completion_enum(
         void *userdata,
         const aparse_argument_t *arg,
         const char *prefix,
@@ -444,6 +481,7 @@ typedef enum
     APARSE_BUILTIN_ACTION_HELP,
     APARSE_BUILTIN_ACTION_VERSION,
     APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
+    APARSE_BUILTIN_ACTION_COMPLETION,
     APARSE_BUILTIN_ACTION_COUNT
 } aparse_builtin_action_kind_t;
 
@@ -454,6 +492,7 @@ typedef struct
     const char *longopt;
     const char *metavar;
     const char *help;
+    bool hidden;
 } aparse_builtin_action_t;
 
 /* Parser allocator and reserved help/version/completion-script spellings.
@@ -462,11 +501,12 @@ typedef struct
  * uses the system allocator, -h/--help, -v/--version, and
  * --completion-script SHELL. Keep userdata valid until all allocations made
  * through this config have been released. */
-typedef struct
+typedef struct aparse_config
 {
     avdec_alloc_t alloc;
     aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
     int space_per_indent;
+    int start_idx;
 } aparse_config_t;
 
 extern const aparse_config_t aparse_default_config;
@@ -561,7 +601,19 @@ typedef enum
     APARSE_COMPLETION_NONE,
     APARSE_COMPLETION_BASH,
     APARSE_COMPLETION_COUNT
-} aparse_completion_kind_t;
+} aparse_completion_shell_t;
+
+typedef struct aparse_completion
+{
+    aparse_completion_shell_t shell;
+    size_t current_word;
+    size_t current_position;
+    const char *command_line;
+    const char *word_breaks;
+    aparse_array_t words;
+} aparse_completion_t;
+
+#define APARSE_ERROR_MESSAGE_SIZE 512
 
 /*
  * Parse outputs and diagnostics. argv strings and argument definitions are
@@ -587,7 +639,7 @@ typedef struct
 {
     /* User outcome and associated details. */
     aparse_user_error_t user_error;
-    const char *verification_error;
+    char verification_error[APARSE_ERROR_MESSAGE_SIZE];
     size_t expected_count;
 
     /* Argument or command associated with the outcome. */
@@ -599,8 +651,7 @@ typedef struct
     size_t stack_frame_count;
 
     aparse_builtin_action_kind_t builtin_action;
-    const char *builtin_action_name;
-    aparse_completion_kind_t completion_kind;
+    aparse_completion_t completion;
 
     /* Borrowed argv[0]. For Win32 command-line parsing this points into
      * cmdline_storage. */
@@ -692,7 +743,8 @@ void aparse_print_usage(
 /* Print the diagnostic corresponding to result->user_error, using the same
  * configured output stream as usage/help output. */
 void aparse_print_error(
-        const aparse_result_t *result);
+        const aparse_result_t *result,
+        const aparse_config_t *config);
 
 /* Print help for result->arg/result->arg_count when that context is present,
  * using the same configured output stream as usage output. */
@@ -714,7 +766,6 @@ void aparse_print_completion_script(
  * NULL selects the default config. */
 void aparse_print_completion(
         const aparse_result_t *result,
-        const char *prefix,
         const aparse_config_t *config);
 
 

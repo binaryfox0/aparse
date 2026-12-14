@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "aparse_argument.h"
 
 /* ========================================================================= */
 /* MARK: Portability macros                                                  */
@@ -118,6 +119,8 @@ typedef struct
 /* MARK: Shared internal functions                                           */
 /* ========================================================================= */
 
+#define APARSE__ARRSZ(arr) (sizeof((arr)) / sizeof((arr)[0]))
+
 bool aparse__config_is_valid(const aparse_config_t *config);
 const char *aparse__positional_name(const aparse_argument_t *arg);
 bool aparse__arg_is_array(const aparse_argument_t *arg);
@@ -155,6 +158,11 @@ APARSE__PRINTF(3, 4) void aparse__log(
 void *aparse__malloc(
         const aparse_config_t *config, 
         const size_t size);
+
+void *aparse__calloc(
+        const aparse_config_t *config, 
+        const size_t nmemb,
+        const size_t size);
         
 void *aparse__realloc(
         const aparse_config_t *config, 
@@ -164,5 +172,9 @@ void *aparse__realloc(
 void aparse__free(
         const aparse_config_t *config, 
         void *ptr);
+
+bool aparse__strequal(
+        const char *s1, 
+        const char *s2);
 
 #endif /* APARSE_INTERNAL_H */
