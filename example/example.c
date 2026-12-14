@@ -168,66 +168,6 @@ static bool example_parse_size(const char *text, size_t *value)
     return true;
 }
 
-static int example_handle_completion(
-        int argc,
-        char **argv,
-        const aparse_argument_t *args,
-        size_t args_count,
-        const aparse_config_t *config)
-{
-    char *const *words = NULL;
-    const char *current_word = NULL;
-    size_t current_index = 0;
-    size_t cursor_offset = 0;
-    size_t word_count = 0;
-    int parse_argc = 0;
-    aparse_error_t rc = APARSE_ERR_OK;
-    aparse_result_t result = {0};
-
-    /*
-     * Bash __complete protocol:
-     * argv[1] = __complete
-     * argv[2] = bash
-     * argv[3] = COMP_CWORD
-     * argv[4] = COMP_POINT
-     * argv[5] = COMP_LINE
-     * argv[6] = COMP_WORDBREAKS
-     * argv[7...] = COMP_WORDS
-     */
-    if(argc < 8 || strcmp(argv[2], "bash") != 0 ||
-       !example_parse_size(argv[3], &current_index) ||
-       !example_parse_size(argv[4], &cursor_offset))
-        return 0;
-
-    if(cursor_offset > strlen(argv[5]))
-        return 0;
-
-    word_count = (size_t)(argc - 7);
-    if(current_index == 0 || current_index >= word_count ||
-       current_index > (size_t)INT_MAX)
-        return 0;
-
-    words = &argv[7];
-    current_word = words[current_index];
-    parse_argc = (int)current_index;
-
-    /* Parse only complete words; the current word is the completion prefix. */
-    rc = aparse_parse_from_argv(
-            parse_argc,
-            words,
-            args,
-            args_count,
-            config,
-            &result);
-
-    if(rc == APARSE_ERR_OK || rc == APARSE_ERR_USER)
-        aparse_print_completion(&result, current_word, config);
-
-    aparse_destroy_result(&result, config);
-
-    return ferror(stdout) ? 1 : 0;
-}
-
 int main(int argc, char **argv)
 {
     /* Root options. */
@@ -666,6 +606,12 @@ int main(int argc, char **argv)
             result.builtin_action == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
     {
         aparse_print_completion_script(&result);
+    }
+    else if(rc == APARSE_ERR_USER &&
+            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
+            result.builtin_action == APARSE_BUILTIN_ACTION_COMPLETION)
+    {
+        aparse_print_completion(&result, &config);
     }
     else if(rc != APARSE_ERR_OK)
     {

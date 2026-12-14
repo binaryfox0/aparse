@@ -116,6 +116,8 @@ typedef struct
     void *userdata;
 } avdec_alloc_t;
 
+#define aparse_array_get(array, type, idx) (((type*)(array)->data)[(idx)])
+
 /* Resizable storage used by APPEND and every non-NONE nargs mode. data holds
  * size elements with capacity slots. Unbounded strings use borrowed const char *
  * elements; other values occupy arg->size bytes per element. */
@@ -499,7 +501,7 @@ typedef struct
  * uses the system allocator, -h/--help, -v/--version, and
  * --completion-script SHELL. Keep userdata valid until all allocations made
  * through this config have been released. */
-typedef struct
+typedef struct aparse_config
 {
     avdec_alloc_t alloc;
     aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
@@ -601,9 +603,14 @@ typedef enum
     APARSE_COMPLETION_COUNT
 } aparse_completion_shell_t;
 
-typedef struct
+typedef struct aparse_completion
 {
     aparse_completion_shell_t shell;
+    size_t current_word;
+    size_t current_position;
+    const char *command_line;
+    const char *word_breaks;
+    aparse_array_t words;
 } aparse_completion_t;
 
 #define APARSE_ERROR_MESSAGE_SIZE 512
@@ -759,7 +766,6 @@ void aparse_print_completion_script(
  * NULL selects the default config. */
 void aparse_print_completion(
         const aparse_result_t *result,
-        const char *prefix,
         const aparse_config_t *config);
 
 

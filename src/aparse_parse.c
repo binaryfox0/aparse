@@ -31,6 +31,7 @@
 #include "aparse_scope.h"
 #include "aparse_array.h"
 #include "aparse_values.h"
+#include "aparse_completion_priv.h"
 
 /* ========================================================================= */
 /* MARK: Argument helpers                                                    */
@@ -719,13 +720,8 @@ static void aparse__process_completion_request(
         const aparse__persistent_state_t *persistent,
         aparse_result_t *result)
 {
-    size_t current_word = 0;
-    size_t current_position = 0;
-    const char *cmdline = NULL;
-    const char *word_breaks = NULL;
-    aparse_array_t words = {0};
     aparse_result_t completion_result = {0};
-    aparse_config_t completion_config = aparse_default_config;
+    aparse_config_t completion_config = {0};
     aparse_error_t parse_rc = APARSE_ERR_OK;
     /* template, the arg returned is from here for error printing */
     static const aparse_argument_t bash_args_template[] =
@@ -774,43 +770,53 @@ static void aparse__process_completion_request(
         APARSE_EZ_SUBPARSERS("shell", shell_args_template)
     };
 
-    aparse_argument_t *completion_args =
-        aparse__args_deep_copy(
+    aparse_argument_t *completion_args = NULL;
+    aparse_argument_t *ptr = NULL;
+
+    completion_config = *config;
+    /* disable all builtin actions */
+    memset(completion_config.builtin_actions, 
+            0, sizeof(completion_config.builtin_actions));
+    /* still leaves help thou */
+    completion_config.builtin_actions[APARSE_BUILTIN_ACTION_HELP] = 
+        aparse_default_config.builtin_actions[APARSE_BUILTIN_ACTION_HELP];
+    
+
+    completion_args = aparse__args_deep_copy(
                 completion_args_template,
                 APARSE__ARRSZ(completion_args_template),
                 config);
 
-    aparse_argument_t *ptr = NULL;
 
     assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
                     completion_args, 
                     APARSE__ARRSZ(completion_args_template),
                     "COMP_CWORD")));
-    ptr->out_val = &current_word;
-    ptr->size = sizeof(current_word);
+    ptr->out_val = &result->completion.current_word;
+    ptr->size = sizeof(result->completion.current_word);
     assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
                     completion_args, 
                     APARSE__ARRSZ(completion_args_template),
                     "COMP_POINT")));
-    ptr->out_val = &current_position;
-    ptr->size = sizeof(current_position);
+    ptr->out_val = &result->completion.current_position;
+    ptr->size = sizeof(result->completion.current_position);
     assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
                     completion_args, 
                     APARSE__ARRSZ(completion_args_template),
                     "COMP_LINE")));
-    ptr->out_val = &cmdline;
+    ptr->out_val = &result->completion.command_line;
     ptr->size = APARSE_STRING_UNBOUNDED;
     assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
                     completion_args, 
                     APARSE__ARRSZ(completion_args_template),
                     "COMP_WORDBREAKS")));
-    ptr->out_val = &word_breaks;
+    ptr->out_val = &result->completion.word_breaks;
     ptr->size = APARSE_STRING_UNBOUNDED;
     assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
                     completion_args, 
                     APARSE__ARRSZ(completion_args_template),
                     "COMP_WORDS")));
-    ptr->out_val = &words;
+    ptr->out_val = &result->completion.words;
     ptr->size = APARSE_STRING_UNBOUNDED;
 
 
@@ -829,9 +835,16 @@ static void aparse__process_completion_request(
                 completion_args_template,
                 APARSE__ARRSZ(completion_args_template));
 
+        aparse__destroy_completion(&result->completion, &completion_config);
         *result = completion_result;
+        memset(&completion_result, 0, sizeof(completion_result));
     }
     
+    aparse__args_deep_free(
+            &completion_args, 
+            APARSE__ARRSZ(completion_args_template), 
+            &completion_config);
+    aparse_destroy_result(&completion_result, &completion_config);
     // aparse_print_error(&completion_result, &completion_config);
     // aparse_destroy_result(&completion_result, &completion_config);
 }
