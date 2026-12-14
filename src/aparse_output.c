@@ -719,12 +719,14 @@ static void aparse__print_usage_group(
         const int indent,
         int *current_col)
 {
+    const aparse_stack_frame_t *frame = NULL;
     if(!result || !result->arg || !current_col)
         return;
 
-    for(size_t i = 0; i < result->arg_count; i++)
+    frame = &result->stack[result->stack_frame_count - 1];
+    for(size_t i = 0; i < frame->args_count; i++)
     {
-        const aparse_argument_t *arg = &result->arg[i];
+        const aparse_argument_t *arg = &frame->args[i];
 
         if(aparse__arg_is_optional(arg) != optional)
             continue;

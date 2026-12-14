@@ -2,15 +2,32 @@
 #define APARSE_ARGUMENT_H
 
 #include <aparse/aparse.h>
+#include "avdec_compiler.h"
 
-static inline bool aparse__arg_contain_subargs(
+#define APARSE__ARG(x) ((const aparse_argument_t *)(uintptr_t)(x))
+
+static APARSE__INLINE bool aparse__arg_contain_subargs(
         const aparse_argument_t *arg)
 {
     aparse_argument_kind_t kind = arg->kind;
     return kind == APARSE_ARGUMENT_SUBPARSER ||
         kind == APARSE_ARGUMENT_SUBPARSERS ||
         kind == APARSE_ARGUMENT_EXTENSION;
+}
 
+static APARSE__INLINE bool aparse__arg_is_special(
+        const aparse_argument_t *arg)
+{
+    uintptr_t value = (uintptr_t)arg;
+    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
+}
+
+static APARSE__INLINE bool aparse__arg_is_positional(
+        const aparse_argument_t *arg)
+{
+    return arg && !aparse__arg_is_special(arg) &&
+           (arg->kind == APARSE_ARGUMENT_SUBPARSERS || 
+            arg->kind == APARSE_ARGUMENT_POSITIONAL);
 }
 
 aparse_argument_t *aparse__args_deep_copy(

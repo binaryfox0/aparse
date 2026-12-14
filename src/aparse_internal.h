@@ -25,12 +25,13 @@
 #ifndef APARSE_INTERNAL_H
 #define APARSE_INTERNAL_H
 
-#include <aparse/aparse.h>
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+
+#include <aparse/aparse.h>
+#include "avdec_compiler.h"
 #include "aparse_argument.h"
 
 /* ========================================================================= */
@@ -54,21 +55,6 @@
 #    endif
 #else
 #    define APARSE__ANSI_ESCAPE(x) ""
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#    define APARSE__PRINTF(fmt_index, arg_index) \
-        __attribute__((format(printf, fmt_index, arg_index)))
-#    define APARSE__PRINTF_FMT
-#    define APARSE__INLINE inline __attribute__((always_inline))
-#elif defined(_MSC_VER)
-#    define APARSE__PRINTF(fmt_index, arg_index)
-#    define APARSE__PRINTF_FMT _Printf_format_string_
-#    define APARSE__INLINE __forceinline
-#else
-#    define APARSE__PRINTF(fmt_index, arg_index)
-#    define APARSE__PRINTF_FMT
-#    define APARSE__INLINE inline
 #endif
 
 #ifndef APARSE_PRINT_TO_STDOUT
@@ -106,10 +92,18 @@
 /* MARK: Internal types                                                      */
 /* ========================================================================= */
 
-typedef struct
+typedef enum
+{
+    APARSE__PARSE_MODE_NORMAL,
+    APARSE__PARSE_MODE_DRY_RUN
+} aparse__parse_mode_t;
+
+typedef struct aparse__persistent_state
 {
     size_t argc;
     char *const *argv;
+    const aparse_config_t *config;
+    aparse__parse_mode_t parse_mode;
     size_t current_idx;
     size_t depth;
     aparse_stack_frame_t stack[APARSE_MAX_DEPTH];
