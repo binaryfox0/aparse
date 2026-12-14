@@ -585,136 +585,111 @@ int main(int argc, char **argv)
         args, ARRSZ(args),
         &config, &result);
 
-    if(rc == APARSE_ERR_USER && 
-            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
-            result.builtin_action == APARSE_BUILTIN_ACTION_HELP)
+    if(rc != APARSE_ERR_OK && rc != APARSE_ERR_USER)
     {
-        aparse_print_usage(&result);
-        fputc('\n', stderr);
-        print_help_description(&result, args, build_args);
-        fputc('\n', stderr);
-        aparse_print_help(&result, &config);
+        fprintf(stderr, "failed to parse arguments: %s\n", aparse_strerror(rc));
+        goto cleanup;
     }
-    else if(rc == APARSE_ERR_USER &&
-            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
-            result.builtin_action == APARSE_BUILTIN_ACTION_VERSION)
-    {
-        puts("aparse-demo 1.0.0");
-    }
-    else if(rc == APARSE_ERR_USER &&
-            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
-            result.builtin_action == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
-    {
-        aparse_print_completion_script(&result);
-    }
-    else if(rc == APARSE_ERR_USER &&
-            result.user_error == APARSE_UERR_BUILTIN_ACTION &&
-            result.builtin_action == APARSE_BUILTIN_ACTION_COMPLETION)
-    {
-        aparse_print_completion(&result, &config);
-    }
-    else if(rc != APARSE_ERR_OK)
-    {
-        if(rc == APARSE_ERR_USER)
-            aparse_print_error(&result, &config);
-        else
-            fprintf(stderr, "error: %s\n", aparse_strerror(rc));
-    }
-    else
-    {
-        printf("Parsed arguments:\n");
-        printf("  verbose: %u\n", (unsigned int)verbosity);
-        printf("  quiet: %s\n", quiet ? "true" : "false");
-        printf("  config: %s\n", STR_OR_NULL(config_file));
-        printf("  color: %s\n", STR_OR_NULL(color));
-        printf("  debug: %s\n", debug ? "true" : "false");
-        printf("  release: %s\n", release ? "true" : "false");
 
-        /* argparse mutually_exclusive_group is not represented in the
-         * current aparse API. --debug and --release are therefore independent.
-         */
+    if(!aparse_dispatch_request(&result, &config, 
+            "Reference CLI for testing aparse features.", 
+            NULL, 
+            "aparse-demo 1.0.0"))
+        goto cleanup;
 
-        selected = find_selected_subcommand(&result.subcommand_root, &commands[0]);
-        if(selected)
+    printf("Parsed arguments:\n");
+    printf("  verbose: %u\n", (unsigned int)verbosity);
+    printf("  quiet: %s\n", quiet ? "true" : "false");
+    printf("  config: %s\n", STR_OR_NULL(config_file));
+    printf("  color: %s\n", STR_OR_NULL(color));
+    printf("  debug: %s\n", debug ? "true" : "false");
+    printf("  release: %s\n", release ? "true" : "false");
+
+    /* argparse mutually_exclusive_group is not represented in the
+        * current aparse API. --debug and --release are therefore independent.
+        */
+
+    selected = find_selected_subcommand(&result.subcommand_root, &commands[0]);
+    if(selected)
+    {
+        printf("  command: build\n");
+        printf("  source: %s\n", STR_OR_NULL(source));
+        printf("  output: %s\n", STR_OR_NULL(output));
+        printf("  jobs: %u\n", (unsigned int)jobs);
+        printf("  optimization: %u\n", (unsigned int)optimization);
+        printf("  fast_math: %s\n", fast_math ? "true" : "false");
+        printf("  warnings_as_errors: %s\n", warnings_as_errors ? "true" : "false");
+        printf("  no_color: %s\n", no_color ? "true" : "false");
+        print_string_array("  definitions", &definitions);
+        print_string_array("  include_dirs", &include_dirs);
+        print_string_array("  features", &features);
+    }
+    else if((selected = find_selected_subcommand(
+                    &result.subcommand_root, &commands[1])))
+    {
+        printf("  command: clean\n");
+        printf("  all: %s\n", clean_all ? "true" : "false");
+        printf("  dry_run: %s\n", clean_dry_run ? "true" : "false");
+    }
+    else if((selected = find_selected_subcommand(
+                    &result.subcommand_root, &commands[2])))
+    {
+        const aparse_subcommand_node_t *sub = NULL;
+        printf("  command: network\n");
+
+        sub = find_selected_subcommand(selected, &network_commands[0]);
+        if(sub)
         {
-            printf("  command: build\n");
-            printf("  source: %s\n", STR_OR_NULL(source));
-            printf("  output: %s\n", STR_OR_NULL(output));
-            printf("  jobs: %u\n", (unsigned int)jobs);
-            printf("  optimization: %u\n", (unsigned int)optimization);
-            printf("  fast_math: %s\n", fast_math ? "true" : "false");
-            printf("  warnings_as_errors: %s\n", warnings_as_errors ? "true" : "false");
-            printf("  no_color: %s\n", no_color ? "true" : "false");
-            print_string_array("  definitions", &definitions);
-            print_string_array("  include_dirs", &include_dirs);
-            print_string_array("  features", &features);
+            printf("  network_command: list\n");
+            printf("  all: %s\n", network_all ? "true" : "false");
+            printf("  format: %s\n", STR_OR_NULL(network_format));
+            printf("  limit: %u\n", (unsigned int)network_limit);
         }
-        else if((selected = find_selected_subcommand(
-                        &result.subcommand_root, &commands[1])))
+        else if((sub = find_selected_subcommand(selected, &network_commands[1])))
         {
-            printf("  command: clean\n");
-            printf("  all: %s\n", clean_all ? "true" : "false");
-            printf("  dry_run: %s\n", clean_dry_run ? "true" : "false");
+            printf("  network_command: add\n");
+            printf("  name: %s\n", STR_OR_NULL(interface_name_add));
+            printf("  address: %s\n", STR_OR_NULL(address));
+            printf("  prefix: %u\n", (unsigned int)prefix);
+            printf("  gateway: %s\n", STR_OR_NULL(gateway));
+            printf("  enabled: %s\n", enabled ? "true" : "false");
         }
-        else if((selected = find_selected_subcommand(
-                        &result.subcommand_root, &commands[2])))
+        else if((sub = find_selected_subcommand(selected, &network_commands[2])))
         {
-            const aparse_subcommand_node_t *sub = NULL;
-            printf("  command: network\n");
-
-            sub = find_selected_subcommand(selected, &network_commands[0]);
-            if(sub)
-            {
-                printf("  network_command: list\n");
-                printf("  all: %s\n", network_all ? "true" : "false");
-                printf("  format: %s\n", STR_OR_NULL(network_format));
-                printf("  limit: %u\n", (unsigned int)network_limit);
-            }
-            else if((sub = find_selected_subcommand(selected, &network_commands[1])))
-            {
-                printf("  network_command: add\n");
-                printf("  name: %s\n", STR_OR_NULL(interface_name_add));
-                printf("  address: %s\n", STR_OR_NULL(address));
-                printf("  prefix: %u\n", (unsigned int)prefix);
-                printf("  gateway: %s\n", STR_OR_NULL(gateway));
-                printf("  enabled: %s\n", enabled ? "true" : "false");
-            }
-            else if((sub = find_selected_subcommand(selected, &network_commands[2])))
-            {
-                printf("  network_command: remove\n");
-                printf("  name: %s\n", STR_OR_NULL(interface_name_remove));
-                printf("  force: %s\n", force ? "true" : "false");
-            }
+            printf("  network_command: remove\n");
+            printf("  name: %s\n", STR_OR_NULL(interface_name_remove));
+            printf("  force: %s\n", force ? "true" : "false");
         }
-        else if((selected = find_selected_subcommand(
-                        &result.subcommand_root, &commands[3])))
-        {
-            const aparse_subcommand_node_t *sub = NULL;
-            printf("  command: service\n");
+    }
+    else if((selected = find_selected_subcommand(
+                    &result.subcommand_root, &commands[3])))
+    {
+        const aparse_subcommand_node_t *sub = NULL;
+        printf("  command: service\n");
 
-            sub = find_selected_subcommand(selected, &service_commands[0]);
-            if(sub)
-            {
-                printf("  service_command: list\n");
-                printf("  running: %s\n", service_running ? "true" : "false");
-                printf("  format: %s\n", STR_OR_NULL(service_list_format));
-            }
-            else if((sub = find_selected_subcommand(selected, &service_commands[1])))
-            {
-                printf("  service_command: start\n");
-                printf("  name: %s\n", STR_OR_NULL(service_name_start));
-                printf("  timeout: %.2f\n", start_timeout);
-                printf("  wait: %s\n", wait ? "true" : "false");
-            }
-            else if((sub = find_selected_subcommand(selected, &service_commands[2])))
-            {
-                printf("  service_command: stop\n");
-                printf("  name: %s\n", STR_OR_NULL(service_name_stop));
-                printf("  timeout: %.2f\n", stop_timeout);
-            }
+        sub = find_selected_subcommand(selected, &service_commands[0]);
+        if(sub)
+        {
+            printf("  service_command: list\n");
+            printf("  running: %s\n", service_running ? "true" : "false");
+            printf("  format: %s\n", STR_OR_NULL(service_list_format));
+        }
+        else if((sub = find_selected_subcommand(selected, &service_commands[1])))
+        {
+            printf("  service_command: start\n");
+            printf("  name: %s\n", STR_OR_NULL(service_name_start));
+            printf("  timeout: %.2f\n", start_timeout);
+            printf("  wait: %s\n", wait ? "true" : "false");
+        }
+        else if((sub = find_selected_subcommand(selected, &service_commands[2])))
+        {
+            printf("  service_command: stop\n");
+            printf("  name: %s\n", STR_OR_NULL(service_name_stop));
+            printf("  timeout: %.2f\n", stop_timeout);
         }
     }
 
+cleanup:
     exit_code = rc == APARSE_ERR_OK ||
         (rc == APARSE_ERR_USER &&
          result.user_error == APARSE_UERR_BUILTIN_ACTION) ? 0 : 1;

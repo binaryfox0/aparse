@@ -227,3 +227,53 @@ void aparse_destroy_result(
     aparse__destroy_completion(&result->completion, config);
     memset(result, 0, sizeof(*result));
 }
+
+bool aparse_dispatch_request(
+        aparse_result_t *result,
+        const aparse_config_t *config,
+        const char *description,
+        const char *epilog,
+        const char *version)
+{
+    if(!result || !config)
+        return false;
+
+    if(result->user_error == APARSE_UERR_OK)
+        return true;
+
+    if(result->user_error != APARSE_UERR_BUILTIN_ACTION)
+    {
+        aparse_print_usage(result);
+        aparse_print_error(result, config);
+        return false;
+    }
+
+    switch(result->builtin_action)
+    {
+        case APARSE_BUILTIN_ACTION_HELP:
+            aparse_print_usage(result);
+            fputc('\n', stderr);
+            if(result->stack_frame_count == 1 && description)
+                fprintf(stderr, "%s\n", description);
+            aparse_print_help(result, config);
+            break;
+
+        case APARSE_BUILTIN_ACTION_VERSION:
+            if(version)
+                fprintf(stderr, "%s\n", version);
+            break;
+
+        case APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT:
+            aparse_print_completion_script(result);
+            break;
+
+        case APARSE_BUILTIN_ACTION_COMPLETION:
+            aparse_print_completion(result, config);
+            break;
+            
+        default:
+            break;
+    }
+
+    return false;
+}

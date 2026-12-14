@@ -787,6 +787,13 @@ void aparse_destroy_result(
         aparse_result_t *result,
         const aparse_config_t *config);
 
+bool aparse_dispatch_request(
+        aparse_result_t *result,
+        const aparse_config_t *config,
+        const char *description,
+        const char *epilog,
+        const char *version);
+
 #ifdef __cplusplus 
 }
 #endif
