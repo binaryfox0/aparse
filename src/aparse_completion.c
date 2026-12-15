@@ -723,6 +723,23 @@ void aparse_print_completion(
                 current_word,
                 arg->longopt);
     }
+
+    if(completion_result.missing_args.size > 0)
+    {
+        const aparse_argument_t *subparsers = aparse_array_get(
+                &completion_result.missing_args, 
+                const aparse_argument_t *, 0);
+        if(subparsers->kind == APARSE_ARGUMENT_SUBPARSERS)
+        {
+            for(size_t i = 0; i < subparsers->children_count; i++)
+            {
+                const aparse_argument_t *subparser = &subparsers->children[i];
+                aparse__completion_write_candidate(
+                        current_word,
+                        subparser->longopt);
+            }
+        }
+    }
     
     aparse_destroy_result(&completion_result, config);
 }

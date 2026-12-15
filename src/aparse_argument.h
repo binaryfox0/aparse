@@ -71,4 +71,11 @@ size_t aparse__args_count(
         const aparse_argument_t *args,
         const size_t args_count);
 
+const aparse_argument_t *aparse__arg_find_corresponding(
+        const aparse_argument_t *src_args,
+        const size_t src_args_count,
+        const aparse_argument_t *target_args,
+        const size_t target_args_count,
+        const aparse_argument_t *src_arg);
+
 #endif /* APARSE_ARGUMENT_H */

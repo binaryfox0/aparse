@@ -720,7 +720,7 @@ static void aparse__print_usage_group(
         int *current_col)
 {
     const aparse_stack_frame_t *frame = NULL;
-    if(!result || !result->arg || !current_col)
+    if(!result || !current_col)
         return;
 
     frame = &result->stack[result->stack_frame_count - 1];

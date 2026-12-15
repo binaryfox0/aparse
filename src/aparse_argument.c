@@ -120,3 +120,46 @@ size_t aparse__args_count(
     }
     return count;
 }
+
+const aparse_argument_t *aparse__arg_find_corresponding(
+        const aparse_argument_t *src_args,
+        const size_t src_args_count,
+        const aparse_argument_t *target_args,
+        const size_t target_args_count,
+        const aparse_argument_t *src_arg)
+{
+    const aparse_argument_t *mapped_arg = NULL;
+
+    if(!src_arg || (!src_args && src_args_count) ||
+            (!target_args && target_args_count) ||
+            src_args_count != target_args_count)
+        return NULL;
+
+    for(size_t i = 0; i < src_args_count; i++)
+    {
+        if(src_arg == &src_args[i])
+            return &target_args[i];
+
+        /*
+         * Recurse into both extensions and subparsers.
+         * Their children must also be mapped back to the
+         * corresponding target tree.
+         */
+        if(!aparse__arg_contain_subargs(&src_args[i]) ||
+                !aparse__arg_contain_subargs(&target_args[i]) ||
+                src_args[i].children_count != target_args[i].children_count)
+            continue;
+
+        mapped_arg = aparse__arg_find_corresponding(
+                src_args[i].children,
+                src_args[i].children_count,
+                target_args[i].children,
+                target_args[i].children_count,
+                src_arg);
+
+        if(mapped_arg)
+            return mapped_arg;
+    }
+
+    return NULL;
+}

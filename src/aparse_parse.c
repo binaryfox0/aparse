@@ -665,43 +665,6 @@ static void aparse__replace_stack_frames(
             &current_idx);
 }
 
-/* Find the target-tree argument corresponding to a source-tree argument. */
-static const aparse_argument_t *aparse__find_corresponding_arg(
-        const aparse_argument_t *src_args,
-        const size_t src_args_count,
-        const aparse_argument_t *target_args,
-        const size_t target_args_count,
-        const aparse_argument_t *src_arg)
-{
-    const aparse_argument_t *mapped_arg = NULL;
-    size_t i = 0;
-
-    if(!src_arg || (!src_args && src_args_count) ||
-            (!target_args && target_args_count) ||
-            src_args_count != target_args_count)
-        return NULL;
-
-    for(i = 0; i < src_args_count; i++)
-    {
-        if(src_arg == &src_args[i])
-            return &target_args[i];
-
-        if(src_args[i].kind != APARSE_ARGUMENT_EXTENSION ||
-                target_args[i].kind != APARSE_ARGUMENT_EXTENSION ||
-                src_args[i].children_count != target_args[i].children_count)
-            continue;
-
-        mapped_arg = aparse__find_corresponding_arg(
-                src_args[i].children, src_args[i].children_count,
-                target_args[i].children, target_args[i].children_count,
-                src_arg);
-        if(mapped_arg)
-            return mapped_arg;
-    }
-
-    return NULL;
-}
-
 static void aparse__result_remap(
         aparse_result_t *result,
         const aparse_argument_t *src_args,
@@ -717,30 +680,59 @@ static void aparse__result_remap(
 
     if(!result || (!src_args && src_args_count) ||
             (!target_args && target_args_count) ||
-            src_args_count != target_args_count ||
-            result->stack_frame_count == 0)
+            src_args_count != target_args_count)
         return;
 
-    /* result->arg always belongs to the deepest parser frame. */
+    /*
+     * Remap missing arguments independently of result->arg.
+     * These pointers may also refer to the temporary source tree.
+     */
+    for(size_t i = 0; i < result->missing_args.size; i++)
+    {
+        const aparse_argument_t *src_missing_arg =
+            ((const aparse_argument_t **)result->missing_args.data)[i];
+
+        const aparse_argument_t *target_missing_arg =
+            aparse__arg_find_corresponding(
+                    src_args, src_args_count,
+                    target_args, target_args_count,
+                    src_missing_arg);
+
+        if(target_missing_arg)
+        {
+            ((const aparse_argument_t **)result->missing_args.data)[i] =
+                target_missing_arg;
+        }
+    }
+
+    if(result->stack_frame_count == 0)
+        return;
+
+    /* result->arg belongs to the deepest parser frame. */
     last_frame_idx = result->stack_frame_count - 1;
     src_frame_args = result->stack[last_frame_idx].args;
     src_frame_args_count = result->stack[last_frame_idx].args_count;
 
     aparse__replace_stack_frames(
             result->stack, result->stack_frame_count,
-            src_args, src_args_count, target_args, target_args_count);
+            src_args, src_args_count,
+            target_args, target_args_count);
 
     if(!result->arg || !src_frame_args)
         return;
 
     target_frame_args = result->stack[last_frame_idx].args;
-    target_arg = aparse__find_corresponding_arg(
+
+    target_arg = aparse__arg_find_corresponding(
             src_frame_args, src_frame_args_count,
-            target_frame_args, result->stack[last_frame_idx].args_count,
+            target_frame_args,
+            result->stack[last_frame_idx].args_count,
             result->arg);
+
     if(target_arg)
         result->arg = target_arg;
 }
+
 
 static void aparse__process_completion_request(
         const aparse__persistent_state_t *persistent,
@@ -884,7 +876,6 @@ aparse_error_t aparse__parse_recursive(
 {
     aparse_error_t rc = APARSE_ERR_OK;
     aparse__scope_t scope = {0};
-    bool had_unexpected = false;
 
     assert(node);
     assert(persistent);
@@ -925,7 +916,7 @@ aparse_error_t aparse__parse_recursive(
                 break;
             }
 
-            had_unexpected = true;
+            rc = APARSE_ERR_USER;
             result->user_error = APARSE_UERR_UNEXPECTED_ARGUMENT;
             result->unexpected_args = &persistent->argv[persistent->current_idx - 1];
             result->unexpected_args_count = persistent->argc - persistent->current_idx + 1;
@@ -1094,17 +1085,21 @@ aparse_error_t aparse__parse_recursive(
             break;
     }
 
-    /* A stray argument must not be forgotten just because later ones parsed. */
-    if(rc == APARSE_ERR_OK && had_unexpected)
-        rc = APARSE_ERR_USER;
-    if(rc == APARSE_ERR_OK)
-        rc = aparse__check_required(args, args_count, 
-                &scope, persistent->config, result);
+    if(result->user_error != APARSE_UERR_BUILTIN_ACTION &&
+            (rc == APARSE_ERR_OK || result->missing_args.size == 0))
+    {
+        aparse_error_t required_rc = aparse__check_required(
+                args, args_count, &scope, persistent->config, result);
+
+        if(rc == APARSE_ERR_OK || required_rc != APARSE_ERR_OK)
+            rc = required_rc;
+    }
+        
     if(rc == APARSE_ERR_OK)
         aparse__scope_finalize(args, args_count, &scope);
 
     /* only one stack frame could be captured */
-    if(rc != APARSE_ERR_OK && result->stack_frame_count != 0)
+    if(rc != APARSE_ERR_OK && result->stack_frame_count == 0)
     {
         memcpy(result->stack, persistent->stack,
                 sizeof(result->stack[0]) * persistent->depth);
