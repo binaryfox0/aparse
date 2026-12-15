@@ -923,7 +923,7 @@ aparse_error_t aparse__parse_recursive(
             break;
         }
 
-        if(aparse__arg_is_special(arg))
+        if(aparse__arg_is_builtin(arg))
         {
             const aparse_stack_frame_t *top =
                 &persistent->stack[persistent->depth - 1];

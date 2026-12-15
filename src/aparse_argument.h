@@ -15,7 +15,7 @@ static APARSE__INLINE bool aparse__arg_contain_subargs(
         kind == APARSE_ARGUMENT_EXTENSION;
 }
 
-static APARSE__INLINE bool aparse__arg_is_special(
+static APARSE__INLINE bool aparse__arg_is_builtin(
         const aparse_argument_t *arg)
 {
     uintptr_t value = (uintptr_t)arg;
@@ -25,7 +25,7 @@ static APARSE__INLINE bool aparse__arg_is_special(
 static APARSE__INLINE bool aparse__arg_is_positional(
         const aparse_argument_t *arg)
 {
-    return arg && !aparse__arg_is_special(arg) &&
+    return arg && !aparse__arg_is_builtin(arg) &&
            (arg->kind == APARSE_ARGUMENT_SUBPARSERS || 
             arg->kind == APARSE_ARGUMENT_POSITIONAL);
 }

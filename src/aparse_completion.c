@@ -1,3 +1,4 @@
+
 /*
  * MIT License
  *
@@ -30,14 +31,22 @@
 #include "aparse_array.h"
 #include "aparse_completion_priv.h"
 
+/* ========================================================================= */
+/* MARK: Completion script                                                  */
+/* ========================================================================= */
+
 static const char *aparse__completion_shell_from_string(
         const aparse_completion_shell_t shell)
 {
-    const char * strings[APARSE_COMPLETION_COUNT] =
+    const char *strings[APARSE_COMPLETION_COUNT] =
     {
         [APARSE_COMPLETION_NONE] = "none",
         [APARSE_COMPLETION_BASH] = "bash"
     };
+
+    if(shell < 0 || shell >= APARSE_COMPLETION_COUNT)
+        return "unknown";
+
     return strings[shell];
 }
 
@@ -80,7 +89,8 @@ static unsigned int aparse__completion_function_hash(const char *command)
     return hash;
 }
 
-static void aparse__print_bash_completion_script(const aparse_result_t *result)
+static void aparse__print_bash_completion_script(
+        const aparse_result_t *result)
 {
     char program_name[APARSE__PROGRAM_NAME_MAX] = {0};
     const char *command = NULL;
@@ -110,8 +120,10 @@ static void aparse__print_bash_completion_script(const aparse_result_t *result)
     fputs("        COMPREPLY+=(\"$_aparse_candidate\")\n", stdout);
     fputs("    done < <(\n", stdout);
     fputs("        command -- ", stdout);
+
     if(!aparse__write_bash_quoted(command))
         return;
+
     fputs(" __complete bash \\\n", stdout);
     fputs("            \"$COMP_CWORD\" \\\n", stdout);
     fputs("            \"$COMP_POINT\" \\\n", stdout);
@@ -125,8 +137,10 @@ static void aparse__print_bash_completion_script(const aparse_result_t *result)
     fputs("complete -o default -F _aparse_completion_", stdout);
     printf("%08x", function_hash);
     fputs(" -- ", stdout);
+
     if(!aparse__write_bash_quoted(command))
         return;
+
     fputc('\n', stdout);
 }
 
@@ -136,7 +150,9 @@ void aparse_print_completion_script(const aparse_result_t *result)
        result->user_error != APARSE_UERR_BUILTIN_ACTION ||
        result->builtin_action != APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
     {
-        APARSE__ERROR("aparse", "result does not contain a completion-script request");
+        APARSE__ERROR(
+                "aparse",
+                "result does not contain a completion-script request");
         return;
     }
 
@@ -149,39 +165,18 @@ void aparse_print_completion_script(const aparse_result_t *result)
         case APARSE_COMPLETION_NONE:
         case APARSE_COMPLETION_COUNT:
         default:
-            APARSE__ERROR("aparse", "unsupported completion shell: \"%s\"", 
-                    aparse__completion_shell_from_string(result->completion.shell));
+            APARSE__ERROR(
+                    "aparse",
+                    "unsupported completion shell: \"%s\"",
+                    aparse__completion_shell_from_string(
+                        result->completion.shell));
             break;
     }
 }
 
 /* ========================================================================= */
-/* MARK: Candidate generation                                                */
+/* MARK: Candidate generation                                               */
 /* ========================================================================= */
-
-static bool aparse__completion_write_candidate(
-        const char *prefix,
-        const char *candidate)
-{
-    size_t prefix_length = 0;
-    size_t candidate_length = 0;
-
-    assert(prefix);
-    if(!candidate)
-        return true;
-
-    prefix_length = strlen(prefix);
-    candidate_length = strlen(candidate);
-
-    if(candidate_length < prefix_length ||
-       strncmp(prefix, candidate, prefix_length) != 0)
-        return true;
-
-    if(fwrite(candidate, 1, candidate_length, stdout) != candidate_length)
-        return false;
-
-    return fputc('\0', stdout) != EOF;
-}
 
 typedef struct
 {
@@ -189,35 +184,120 @@ typedef struct
     const char *prefix;
     const char *output_prefix;
     size_t output_prefix_length;
+    aparse_array_t *seen;
+    const aparse_config_t *config;
 } aparse__completion_emit_context_t;
 
+/*
+ * The array stores complete emitted candidates as consecutive NUL-terminated
+ * strings. Keeping copies is necessary because completion callbacks may pass
+ * temporary strings whose lifetime ends when the callback returns.
+ */
 static bool aparse__completion_emit_candidate(
         void *userdata,
         const char *candidate)
 {
     const aparse__completion_emit_context_t *context = userdata;
+    const char *seen_candidate = NULL;
     size_t prefix_length = 0;
     size_t candidate_length = 0;
+    size_t output_length = 0;
+    size_t required_size = 0;
+    size_t offset = 0;
+    size_t total_length = 0;
 
-    if(!context || !context->file || !context->prefix || !candidate)
+    if(!context || !context->file || !context->prefix ||
+       !context->seen || !context->config)
         return false;
+
+    if(!candidate)
+        return true;
 
     prefix_length = strlen(context->prefix);
     candidate_length = strlen(candidate);
 
     if(candidate_length < prefix_length ||
-       strncmp(context->prefix, candidate, prefix_length) != 0)
+       memcmp(context->prefix, candidate, prefix_length) != 0)
         return true;
 
-    if(context->output_prefix_length > 0 &&
+    if(context->output_prefix_length > 0 && !context->output_prefix)
+        return false;
+
+    output_length = context->output_prefix_length;
+
+    /* Check the combined size before allocating or writing anything. */
+    if(output_length > (size_t)-1 - candidate_length - 1)
+        return false;
+
+    total_length = output_length + candidate_length;
+
+    if(context->seen->size > (size_t)-1 - total_length - 1)
+        return false;
+
+    required_size = context->seen->size + total_length + 1;
+
+    /*
+     * Compare complete output candidates rather than their unprefixed values.
+     * This also handles duplicates coming from different completion sources.
+     */
+    while(offset < context->seen->size)
+    {
+        seen_candidate =
+            (const char *)context->seen->data + offset;
+
+        if(strlen(seen_candidate) == total_length &&
+           (output_length == 0 ||
+            memcmp(
+                seen_candidate,
+                context->output_prefix,
+                output_length) == 0) &&
+           memcmp(
+                seen_candidate + output_length,
+                candidate,
+                candidate_length) == 0)
+            return true;
+
+        offset += strlen(seen_candidate) + 1;
+    }
+
+    if(aparse__array_reserve(
+                context->seen,
+                sizeof(char),
+                required_size,
+                context->config) != APARSE_ERR_OK)
+        return false;
+
+    /*
+     * Store the candidate before emitting it. This gives every source the
+     * same de-duplication behavior without requiring separate candidate lists.
+     */
+    if(output_length > 0)
+    {
+        memcpy(
+            (char *)context->seen->data + context->seen->size,
+            context->output_prefix,
+            output_length);
+    }
+
+    memcpy(
+        (char *)context->seen->data + context->seen->size + output_length,
+        candidate,
+        candidate_length);
+
+    ((char *)context->seen->data)[required_size - 1] = '\0';
+    context->seen->size = required_size;
+
+    if(output_length > 0 &&
        fwrite(
            context->output_prefix,
            1,
-           context->output_prefix_length,
-           context->file) != context->output_prefix_length)
+           output_length,
+           context->file) != output_length)
         return false;
 
-    if(fwrite(candidate, 1, candidate_length, context->file) != candidate_length)
+    if(candidate_length > 0 &&
+       fwrite(candidate, 1, candidate_length, context->file) !=
+           candidate_length)
         return false;
 
     return fputc('\0', context->file) != EOF;
@@ -241,24 +321,27 @@ static bool aparse__completion_emit_values(
 }
 
 static bool aparse__completion_invoke(
-        FILE *file,
         const aparse_argument_t *arg,
         const char *prefix,
         const char *output_prefix,
-        size_t output_prefix_length)
+        size_t output_prefix_length,
+        aparse_array_t *seen,
+        const aparse_config_t *config)
 {
     aparse__completion_emit_context_t context = {0};
 
-    if(!file || !arg || !prefix)
+    if(!arg || !prefix || !seen || !config)
         return false;
 
     if(!arg->completion_fn)
         return true;
 
-    context.file = file;
+    context.file = stdout;
     context.prefix = prefix;
     context.output_prefix = output_prefix;
     context.output_prefix_length = output_prefix_length;
+    context.seen = seen;
+    context.config = config;
 
     return arg->completion_fn(
             arg->userdata,
@@ -268,24 +351,30 @@ static bool aparse__completion_invoke(
             &context);
 }
 
+/* ========================================================================= */
+/* MARK: Argument lookup                                                    */
+/* ========================================================================= */
+
 static const aparse_argument_t *aparse__completion_find_option_impl(
         const aparse_argument_t *args,
         size_t args_count,
         const char *name,
         size_t name_length)
 {
+    const aparse_argument_t *arg = NULL;
+    const aparse_argument_t *found = NULL;
+    const char *options[2] = {0};
+
     if(!args || !name)
         return NULL;
 
     for(size_t i = 0; i < args_count; i++)
     {
-        const aparse_argument_t *arg = &args[i];
-        const char *options[2] = { arg->shortopt, arg->longopt };
+        arg = &args[i];
 
         if(arg->kind == APARSE_ARGUMENT_EXTENSION)
         {
-            const aparse_argument_t *found =
-                aparse__completion_find_option_impl(
+            found = aparse__completion_find_option_impl(
                     arg->children,
                     arg->children_count,
                     name,
@@ -297,13 +386,17 @@ static const aparse_argument_t *aparse__completion_find_option_impl(
             continue;
         }
 
-        /* The parser accepts `name=value` only for value-taking options. */
+        /* Only value-taking options can own an attached `name=value`. */
         if(arg->kind != APARSE_ARGUMENT_OPTION)
             continue;
 
+        options[0] = arg->shortopt;
+        options[1] = arg->longopt;
+
         for(size_t j = 0; j < sizeof(options) / sizeof(options[0]); j++)
         {
-            if(options[j] && strlen(options[j]) == name_length &&
+            if(options[j] &&
+               strlen(options[j]) == name_length &&
                memcmp(options[j], name, name_length) == 0)
                 return arg;
         }
@@ -317,6 +410,8 @@ static const aparse_argument_t *aparse__completion_find_option(
         const char *name,
         size_t name_length)
 {
+    const aparse_stack_frame_t *frame = NULL;
+    const aparse_argument_t *arg = NULL;
     size_t frame_count = 0;
 
     if(!result || !name)
@@ -326,14 +421,19 @@ static const aparse_argument_t *aparse__completion_find_option(
     if(frame_count > APARSE_MAX_DEPTH)
         frame_count = APARSE_MAX_DEPTH;
 
+    /*
+     * Search from the innermost frame outward. An inner scope takes precedence
+     * over an outer scope when option names overlap.
+     */
     while(frame_count > 0)
     {
-        const aparse_stack_frame_t *frame = &result->stack[--frame_count];
-        const aparse_argument_t *arg = aparse__completion_find_option_impl(
-            frame->args,
-            frame->args_count,
-            name,
-            name_length);
+        frame = &result->stack[--frame_count];
+
+        arg = aparse__completion_find_option_impl(
+                frame->args,
+                frame->args_count,
+                name,
+                name_length);
 
         if(arg)
             return arg;
@@ -347,16 +447,20 @@ static aparse_builtin_action_kind_t aparse__completion_find_builtin(
         const char *name,
         size_t name_length)
 {
+    const aparse_builtin_action_t *action = NULL;
+
     if(!config || !name)
         return APARSE_BUILTIN_ACTION_NONE;
 
     for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
     {
-        const aparse_builtin_action_t *action = &config->builtin_actions[i];
+        action = &config->builtin_actions[i];
 
-        if((action->shortopt && strlen(action->shortopt) == name_length &&
+        if((action->shortopt &&
+            strlen(action->shortopt) == name_length &&
             memcmp(action->shortopt, name, name_length) == 0) ||
-           (action->longopt && strlen(action->longopt) == name_length &&
+           (action->longopt &&
+            strlen(action->longopt) == name_length &&
             memcmp(action->longopt, name, name_length) == 0))
             return (aparse_builtin_action_kind_t)i;
     }
@@ -364,127 +468,9 @@ static aparse_builtin_action_kind_t aparse__completion_find_builtin(
     return APARSE_BUILTIN_ACTION_NONE;
 }
 
-static bool aparse__completion_add_candidate(
-        aparse_array_t *candidates,
-        const char *candidate,
-        const aparse_config_t *config)
-{
-    const char *const *items = NULL;
-
-    if(!candidates || !candidate || !config)
-        return false;
-
-    items = (const char *const *)candidates->data;
-    for(size_t i = 0; i < candidates->size; i++)
-    {
-        if(strcmp(items[i], candidate) == 0)
-            return true;
-    }
-
-    return aparse__array_append(
-            candidates,
-            sizeof(candidate),
-            &candidate,
-            config) == APARSE_ERR_OK;
-}
-
-static bool aparse__completion_collect_options(
-        aparse_array_t *candidates,
-        const aparse_argument_t *args,
-        size_t args_count,
-        const aparse_config_t *config)
-{
-    if(!candidates || (!args && args_count > 0) || !config)
-        return false;
-
-    for(size_t i = 0; i < args_count; i++)
-    {
-        const aparse_argument_t *arg = &args[i];
-
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
-        {
-            if(!aparse__completion_collect_options(
-                    candidates,
-                    arg->children,
-                    arg->children_count,
-                    config))
-                return false;
-
-            continue;
-        }
-
-        if(arg->kind != APARSE_ARGUMENT_OPTION &&
-           arg->kind != APARSE_ARGUMENT_FLAG)
-            continue;
-
-        if(arg->shortopt &&
-           !aparse__completion_add_candidate(
-                candidates, arg->shortopt, config))
-            return false;
-
-        if(arg->longopt &&
-           !aparse__completion_add_candidate(
-                candidates, arg->longopt, config))
-            return false;
-    }
-
-    return true;
-}
-
-static bool aparse__completion_collect_subcommands(
-        aparse_array_t *candidates,
-        const aparse_argument_t *args,
-        size_t args_count,
-        const aparse_config_t *config)
-{
-    if(!candidates || (!args && args_count > 0) || !config)
-        return false;
-
-    for(size_t i = 0; i < args_count; i++)
-    {
-        const aparse_argument_t *arg = &args[i];
-
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
-        {
-            if(!aparse__completion_collect_subcommands(
-                    candidates,
-                    arg->children,
-                    arg->children_count,
-                    config))
-                return false;
-
-            continue;
-        }
-
-        if(arg->kind != APARSE_ARGUMENT_SUBPARSERS || !arg->children)
-            continue;
-
-        for(size_t j = 0; j < arg->children_count; j++)
-        {
-            const aparse_argument_t *command = &arg->children[j];
-
-            if(command->kind == APARSE_ARGUMENT_SUBPARSER &&
-               command->longopt &&
-               !aparse__completion_add_candidate(
-                    candidates, command->longopt, config))
-                return false;
-        }
-    }
-
-    return true;
-}
-
-static bool aparse__completion_result_arg_is_builtin(
-        const aparse_result_t *result)
-{
-    uintptr_t value = 0;
-
-    if(!result || !result->arg)
-        return false;
-
-    value = (uintptr_t)result->arg;
-    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
-}
+/* ========================================================================= */
+/* MARK: Completion state                                                   */
+/* ========================================================================= */
 
 static bool aparse__completion_value_is_pending(
         const aparse_result_t *result)
@@ -497,173 +483,6 @@ static bool aparse__completion_value_is_pending(
          result->value && strcmp(result->value, "=") == 0);
 }
 
-void aparse__print_completion_to_file(
-        FILE *file,
-        const aparse_result_t *result,
-        const char *prefix,
-        const aparse_config_t *config)
-{
-    static const char *const completion_shells[] = { "bash" };
-    aparse_array_t candidates = {0};
-    const aparse_argument_t *value_arg = NULL;
-    const char *equal = NULL;
-    const char *const *items = NULL;
-    size_t frame_count = 0;
-    size_t option_length = 0;
-    bool value_pending = false;
-    bool success = true;
-
-    if(!file || !result || !prefix)
-        return;
-
-    if(!config)
-        config = &aparse_default_config;
-
-    if(!aparse__config_is_valid(config))
-    {
-        APARSE__ERROR("aparse", "invalid completion allocator configuration");
-        return;
-    }
-
-    /*
-     * An attached value belongs to an option only when the text before '='
-     * exactly matches an option definition in an active scope. This avoids
-     * treating ordinary positional text containing '=' as option syntax.
-     */
-    equal = strchr(prefix, '=');
-    if(equal)
-    {
-        option_length = (size_t)(equal - prefix);
-        if(aparse__completion_find_builtin(
-                    config, prefix, option_length) ==
-                APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
-        {
-            aparse__completion_emit_context_t emit_context = {0};
-
-            emit_context.file = file;
-            emit_context.prefix = equal + 1;
-            emit_context.output_prefix = prefix;
-            emit_context.output_prefix_length = option_length + 1;
-
-            if(!aparse__completion_emit_values(
-                    &emit_context,
-                    completion_shells,
-                    sizeof(completion_shells) / sizeof(completion_shells[0])))
-                APARSE__ERROR("aparse", "failed to write completion values");
-
-            return;
-        }
-
-        value_arg = aparse__completion_find_option(
-                result, prefix, option_length);
-
-        if(value_arg)
-        {
-            if(!aparse__completion_invoke(
-                    file,
-                    value_arg,
-                    equal + 1,
-                    prefix,
-                    option_length + 1))
-                APARSE__ERROR("aparse", "completion callback failed");
-
-            return;
-        }
-    }
-
-    value_pending = aparse__completion_value_is_pending(result);
-    if(value_pending && aparse__completion_result_arg_is_builtin(result))
-    {
-        if(result->builtin_action ==
-                APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
-        {
-            aparse__completion_emit_context_t emit_context = {0};
-
-            emit_context.file = file;
-            emit_context.prefix = prefix;
-            if(!aparse__completion_emit_values(
-                    &emit_context,
-                    completion_shells,
-                    sizeof(completion_shells) / sizeof(completion_shells[0])))
-                APARSE__ERROR("aparse", "failed to write completion values");
-        }
-
-        return;
-    }
-
-    /*
-     * The parser identifies a pending value from the matched definition,
-     * not from the spelling of the current word. Value and option candidates
-     * are both useful: the parser accepts another recognized option instead
-     * of consuming it as the pending value.
-     */
-    if(value_pending)
-    {
-        value_arg = result->arg;
-        if(value_arg && value_arg->completion_fn &&
-           !aparse__completion_invoke(
-                file, value_arg, prefix, NULL, 0))
-            APARSE__ERROR("aparse", "completion callback failed");
-    }
-    else if(result->user_error == APARSE_UERR_MISSING_POSITIONAL)
-    {
-        value_arg = result->arg;
-        if(value_arg && value_arg->completion_fn &&
-           !aparse__completion_invoke(
-                file, value_arg, prefix, NULL, 0))
-            APARSE__ERROR("aparse", "completion callback failed");
-    }
-
-    /* Built-in actions are matched before user arguments by the parser. */
-    frame_count = result->stack_frame_count;
-    if(frame_count > APARSE_MAX_DEPTH)
-        frame_count = APARSE_MAX_DEPTH;
-
-    /* Every active parser frame contributes its options; extensions flatten. */
-    for(size_t i = frame_count; success && i > 0; i--)
-    {
-        const aparse_stack_frame_t *frame = &result->stack[i - 1];
-
-        success = aparse__completion_collect_options(
-                &candidates,
-                frame->args,
-                frame->args_count,
-                config);
-    }
-
-    /* The deepest active scope owns the next subcommand selector. */
-    if(success && frame_count > 0)
-    {
-        const aparse_stack_frame_t *frame = &result->stack[frame_count - 1];
-
-        success = aparse__completion_collect_subcommands(
-                &candidates,
-                frame->args,
-                frame->args_count,
-                config);
-    }
-
-    if(success)
-    {
-        items = (const char *const *)candidates.data;
-
-        for(size_t i = 0; i < candidates.size; i++)
-        {
-            if(!aparse__completion_write_candidate(prefix, items[i]))
-            {
-                APARSE__ERROR("aparse", "failed to write completion candidate");
-                break;
-            }
-        }
-    }
-    else
-    {
-        APARSE__ERROR("aparse", "failed to allocate completion candidates");
-    }
-
-    aparse_destroy_array(&candidates, config);
-}
-
 void aparse_print_completion(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -671,13 +490,22 @@ void aparse_print_completion(
         const aparse_config_t *config)
 {
     static const char *const completion_shells[] = { "bash" };
+
     const aparse_completion_t *completion = NULL;
-    aparse__persistent_state_t persistent = {0};
-    aparse_result_t completion_result = {0};
-    aparse_error_t completion_rc = APARSE_ERR_OK;
     const aparse_argument_t *value_arg = NULL;
+    const aparse_argument_t *missing_arg = NULL;
+    const aparse_argument_t *subparser = NULL;
+    const aparse_builtin_action_t *action = NULL;
+    const aparse_stack_frame_t *frame = NULL;
     const char *current_word = NULL;
     const char *equal = NULL;
+
+    aparse__persistent_state_t persistent = {0};
+    aparse_result_t completion_result = {0};
+    aparse_array_t seen = {0};
+    aparse__completion_emit_context_t emit_context = {0};
+
+    aparse_error_t completion_rc = APARSE_ERR_OK;
     size_t frame_count = 0;
     size_t option_length = 0;
     bool value_pending = false;
@@ -702,6 +530,15 @@ void aparse_print_completion(
     if(!current_word)
         return;
 
+    emit_context.file = stdout;
+    emit_context.prefix = current_word;
+    emit_context.seen = &seen;
+    emit_context.config = config;
+
+    /*
+     * Reuse the normal parser in dry-run mode to reconstruct the active
+     * parser frames and identify the argument currently being completed.
+     */
     persistent.argc = completion->words.size;
     persistent.argv = completion->words.data;
     persistent.config = config;
@@ -726,10 +563,11 @@ void aparse_print_completion(
     }
 
     /*
-     * An attached value belongs to an option only when the text before '='
-     * exactly matches an option definition in an active scope.
+     * Handle `--option=value` before ordinary word completion. The text before
+     * '=' must identify an actual option in an active scope.
      */
     equal = strchr(current_word, '=');
+
     if(equal)
     {
         option_length = (size_t)(equal - current_word);
@@ -740,18 +578,18 @@ void aparse_print_completion(
                     option_length) ==
                 APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
         {
-            aparse__completion_emit_context_t emit_context = {0};
-
             emit_context.prefix = equal + 1;
             emit_context.output_prefix = current_word;
             emit_context.output_prefix_length = option_length + 1;
 
             if(!aparse__completion_emit_values(
-                    &emit_context,
-                    completion_shells,
-                    sizeof(completion_shells) /
-                        sizeof(completion_shells[0])))
-                APARSE__ERROR("aparse", "failed to write completion values");
+                        &emit_context,
+                        completion_shells,
+                        sizeof(completion_shells) /
+                            sizeof(completion_shells[0])))
+                APARSE__ERROR(
+                        "aparse",
+                        "failed to write completion values");
 
             goto cleanup;
         }
@@ -764,11 +602,12 @@ void aparse_print_completion(
         if(value_arg)
         {
             if(!aparse__completion_invoke(
-                    stdout,
-                    value_arg,
-                    equal + 1,
-                    current_word,
-                    option_length + 1))
+                        value_arg,
+                        equal + 1,
+                        current_word,
+                        option_length + 1,
+                        &seen,
+                        config))
                 APARSE__ERROR("aparse", "completion callback failed");
 
             goto cleanup;
@@ -778,27 +617,33 @@ void aparse_print_completion(
     value_pending = aparse__completion_value_is_pending(
             &completion_result);
 
+    /*
+     * Built-in actions use the same completion mechanism as user arguments,
+     * but their available values are defined internally.
+     */
     if(value_pending &&
-       aparse__completion_result_arg_is_builtin(&completion_result))
+       aparse__arg_is_builtin(completion_result.arg))
     {
         if(completion_result.builtin_action ==
                 APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
         {
-            aparse__completion_emit_context_t emit_context = {0};
-
-            emit_context.prefix = current_word;
-
             if(!aparse__completion_emit_values(
-                    &emit_context,
-                    completion_shells,
-                    sizeof(completion_shells) /
-                        sizeof(completion_shells[0])))
-                APARSE__ERROR("aparse", "failed to write completion values");
+                        &emit_context,
+                        completion_shells,
+                        sizeof(completion_shells) /
+                            sizeof(completion_shells[0])))
+                APARSE__ERROR(
+                        "aparse",
+                        "failed to write completion values");
         }
 
         goto cleanup;
     }
 
+    /*
+     * A pending value belongs to the failed argument. A missing positional
+     * identifies the positional argument that should receive the next word.
+     */
     if(value_pending ||
        completion_result.user_error == APARSE_UERR_MISSING_POSITIONAL)
     {
@@ -806,28 +651,30 @@ void aparse_print_completion(
 
         if(value_arg && value_arg->completion_fn &&
            !aparse__completion_invoke(
-                stdout,
-                value_arg,
-                current_word,
-                NULL,
-                0))
+                    value_arg,
+                    current_word,
+                    NULL,
+                    0,
+                    &seen,
+                    config))
             APARSE__ERROR("aparse", "completion callback failed");
     }
 
-    /* Built-in actions are available alongside user-defined options. */
+    /* Built-in action options are available alongside user-defined options. */
     for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
     {
-        const aparse_builtin_action_t *action =
-            &config->builtin_actions[i];
+        action = &config->builtin_actions[i];
 
-        if(!aparse__completion_write_candidate(
-                    current_word,
+        if(!aparse__completion_emit_candidate(
+                    &emit_context,
                     action->shortopt) ||
-           !aparse__completion_write_candidate(
-                    current_word,
+           !aparse__completion_emit_candidate(
+                    &emit_context,
                     action->longopt))
         {
-            APARSE__ERROR("aparse", "failed to write completion candidate");
+            APARSE__ERROR(
+                    "aparse",
+                    "failed to write completion candidate");
             goto cleanup;
         }
     }
@@ -836,21 +683,23 @@ void aparse_print_completion(
     if(frame_count > APARSE_MAX_DEPTH)
         frame_count = APARSE_MAX_DEPTH;
 
-    /* Every active parser frame contributes its options. */
+    /*
+     * Every active frame contributes its options. Inner frames are visited
+     * first, matching the option lookup precedence above.
+     */
     for(size_t i = frame_count; success && i > 0; i--)
     {
-        const aparse_stack_frame_t *frame =
-            &completion_result.stack[i - 1];
+        frame = &completion_result.stack[i - 1];
 
         for(size_t j = 0; j < frame->args_count; j++)
         {
             const aparse_argument_t *arg = &frame->args[j];
 
-            if(!aparse__completion_write_candidate(
-                        current_word,
+            if(!aparse__completion_emit_candidate(
+                        &emit_context,
                         arg->shortopt) ||
-               !aparse__completion_write_candidate(
-                        current_word,
+               !aparse__completion_emit_candidate(
+                        &emit_context,
                         arg->longopt))
             {
                 success = false;
@@ -861,16 +710,19 @@ void aparse_print_completion(
 
     if(!success)
     {
-        APARSE__ERROR("aparse", "failed to write completion candidate");
+        APARSE__ERROR(
+                "aparse",
+                "failed to write completion candidate");
         goto cleanup;
     }
 
     /*
-     * A missing SUBPARSERS argument identifies the next command selector.
+     * A missing SUBPARSERS argument identifies the command selector. Its
+     * children are subcommands rather than ordinary option definitions.
      */
     if(completion_result.missing_args.size > 0)
     {
-        const aparse_argument_t *missing_arg = aparse_array_get(
+        missing_arg = aparse_array_get(
                 &completion_result.missing_args,
                 const aparse_argument_t *,
                 0);
@@ -880,13 +732,14 @@ void aparse_print_completion(
         {
             for(size_t i = 0; i < missing_arg->children_count; i++)
             {
-                const aparse_argument_t *subparser =
-                    &missing_arg->children[i];
+                subparser = &missing_arg->children[i];
 
-                if(subparser->kind == APARSE_ARGUMENT_SUBPARSER &&
-                   !aparse__completion_write_candidate(
-                        current_word,
-                        subparser->longopt))
+                if(subparser->kind != APARSE_ARGUMENT_SUBPARSER)
+                    continue;
+
+                if(!aparse__completion_emit_candidate(
+                            &emit_context,
+                            subparser->longopt))
                 {
                     APARSE__ERROR(
                             "aparse",
@@ -898,6 +751,7 @@ void aparse_print_completion(
     }
 
 cleanup:
+    aparse_destroy_array(&seen, config);
     aparse_destroy_result(&completion_result, config);
 }
 
@@ -905,6 +759,9 @@ void aparse__destroy_completion(
         aparse_completion_t *completion,
         const aparse_config_t *config)
 {
+    if(!completion)
+        return;
+
     aparse_destroy_array(&completion->words, config);
     *completion = (aparse_completion_t){0};
 }

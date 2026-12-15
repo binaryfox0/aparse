@@ -71,5 +71,13 @@ bool aparse__config_is_valid(
 }
 
 /* ========================================================================= */
-/* MARK: Argument helpers                                                    */
+/* MARK: String helpers                                                      */
 /* ========================================================================= */
+
+bool aparse__strequal(
+        const char *s1, 
+        const char *s2)
+{
+    return s1 && s2 && strcmp(s1, s2) == 0;
+}
+
