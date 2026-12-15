@@ -670,12 +670,18 @@ void aparse_print_completion(
         const aparse_result_t *result,
         const aparse_config_t *config)
 {
+    static const char *const completion_shells[] = { "bash" };
     const aparse_completion_t *completion = NULL;
     aparse__persistent_state_t persistent = {0};
     aparse_result_t completion_result = {0};
     aparse_error_t completion_rc = APARSE_ERR_OK;
-    aparse_stack_frame_t *frame = NULL;
+    const aparse_argument_t *value_arg = NULL;
     const char *current_word = NULL;
+    const char *equal = NULL;
+    size_t frame_count = 0;
+    size_t option_length = 0;
+    bool value_pending = false;
+    bool success = true;
 
     if(!result)
         return;
@@ -684,6 +690,18 @@ void aparse_print_completion(
         config = &aparse_default_config;
 
     completion = &result->completion;
+
+    if(completion->current_word >= completion->words.size)
+        return;
+
+    current_word = aparse_array_get(
+            &completion->words,
+            const char *,
+            completion->current_word);
+
+    if(!current_word)
+        return;
+
     persistent.argc = completion->words.size;
     persistent.argv = completion->words.data;
     persistent.config = config;
@@ -691,56 +709,195 @@ void aparse_print_completion(
     persistent.current_idx = 1;
 
     completion_rc = aparse__parse_recursive(
-            args, args_count, &completion_result.subcommand_root,
-            &persistent, &completion_result);
-    if(completion_rc == APARSE_ERR_OK)
-        return; 
-    
-    current_word = aparse_array_get(&completion->words, 
-            const char *, completion->current_word);
+            args,
+            args_count,
+            &completion_result.subcommand_root,
+            &persistent,
+            &completion_result);
+
+    if(completion_rc != APARSE_ERR_OK &&
+       completion_rc != APARSE_ERR_USER)
+    {
+        APARSE__ERROR(
+                "aparse",
+                "failed to parse completion context: %s",
+                aparse_strerror(completion_rc));
+        goto cleanup;
+    }
+
+    /*
+     * An attached value belongs to an option only when the text before '='
+     * exactly matches an option definition in an active scope.
+     */
+    equal = strchr(current_word, '=');
+    if(equal)
+    {
+        option_length = (size_t)(equal - current_word);
+
+        if(aparse__completion_find_builtin(
+                    config,
+                    current_word,
+                    option_length) ==
+                APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+        {
+            aparse__completion_emit_context_t emit_context = {0};
+
+            emit_context.prefix = equal + 1;
+            emit_context.output_prefix = current_word;
+            emit_context.output_prefix_length = option_length + 1;
+
+            if(!aparse__completion_emit_values(
+                    &emit_context,
+                    completion_shells,
+                    sizeof(completion_shells) /
+                        sizeof(completion_shells[0])))
+                APARSE__ERROR("aparse", "failed to write completion values");
+
+            goto cleanup;
+        }
+
+        value_arg = aparse__completion_find_option(
+                &completion_result,
+                current_word,
+                option_length);
+
+        if(value_arg)
+        {
+            if(!aparse__completion_invoke(
+                    stdout,
+                    value_arg,
+                    equal + 1,
+                    current_word,
+                    option_length + 1))
+                APARSE__ERROR("aparse", "completion callback failed");
+
+            goto cleanup;
+        }
+    }
+
+    value_pending = aparse__completion_value_is_pending(
+            &completion_result);
+
+    if(value_pending &&
+       aparse__completion_result_arg_is_builtin(&completion_result))
+    {
+        if(completion_result.builtin_action ==
+                APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+        {
+            aparse__completion_emit_context_t emit_context = {0};
+
+            emit_context.prefix = current_word;
+
+            if(!aparse__completion_emit_values(
+                    &emit_context,
+                    completion_shells,
+                    sizeof(completion_shells) /
+                        sizeof(completion_shells[0])))
+                APARSE__ERROR("aparse", "failed to write completion values");
+        }
+
+        goto cleanup;
+    }
+
+    if(value_pending ||
+       completion_result.user_error == APARSE_UERR_MISSING_POSITIONAL)
+    {
+        value_arg = completion_result.arg;
+
+        if(value_arg && value_arg->completion_fn &&
+           !aparse__completion_invoke(
+                stdout,
+                value_arg,
+                current_word,
+                NULL,
+                0))
+            APARSE__ERROR("aparse", "completion callback failed");
+    }
+
+    /* Built-in actions are available alongside user-defined options. */
     for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
     {
-        const aparse_builtin_action_t *action = &config->builtin_actions[i];
-        aparse__completion_write_candidate(
-                current_word,
-                action->shortopt);
+        const aparse_builtin_action_t *action =
+            &config->builtin_actions[i];
 
-        aparse__completion_write_candidate(
-                current_word,
-                action->shortopt);
-    }
-
-
-    frame = &completion_result.stack[completion_result.stack_frame_count - 1];
-    for(size_t i = 0; i < frame->args_count; i++)
-    {
-        const aparse_argument_t *arg = &frame->args[i];
-        aparse__completion_write_candidate(
-                current_word,
-                arg->shortopt);
-
-        aparse__completion_write_candidate(
-                current_word,
-                arg->longopt);
-    }
-
-    if(completion_result.missing_args.size > 0)
-    {
-        const aparse_argument_t *subparsers = aparse_array_get(
-                &completion_result.missing_args, 
-                const aparse_argument_t *, 0);
-        if(subparsers->kind == APARSE_ARGUMENT_SUBPARSERS)
+        if(!aparse__completion_write_candidate(
+                    current_word,
+                    action->shortopt) ||
+           !aparse__completion_write_candidate(
+                    current_word,
+                    action->longopt))
         {
-            for(size_t i = 0; i < subparsers->children_count; i++)
-            {
-                const aparse_argument_t *subparser = &subparsers->children[i];
-                aparse__completion_write_candidate(
+            APARSE__ERROR("aparse", "failed to write completion candidate");
+            goto cleanup;
+        }
+    }
+
+    frame_count = completion_result.stack_frame_count;
+    if(frame_count > APARSE_MAX_DEPTH)
+        frame_count = APARSE_MAX_DEPTH;
+
+    /* Every active parser frame contributes its options. */
+    for(size_t i = frame_count; success && i > 0; i--)
+    {
+        const aparse_stack_frame_t *frame =
+            &completion_result.stack[i - 1];
+
+        for(size_t j = 0; j < frame->args_count; j++)
+        {
+            const aparse_argument_t *arg = &frame->args[j];
+
+            if(!aparse__completion_write_candidate(
                         current_word,
-                        subparser->longopt);
+                        arg->shortopt) ||
+               !aparse__completion_write_candidate(
+                        current_word,
+                        arg->longopt))
+            {
+                success = false;
+                break;
             }
         }
     }
-    
+
+    if(!success)
+    {
+        APARSE__ERROR("aparse", "failed to write completion candidate");
+        goto cleanup;
+    }
+
+    /*
+     * A missing SUBPARSERS argument identifies the next command selector.
+     */
+    if(completion_result.missing_args.size > 0)
+    {
+        const aparse_argument_t *missing_arg = aparse_array_get(
+                &completion_result.missing_args,
+                const aparse_argument_t *,
+                0);
+
+        if(missing_arg &&
+           missing_arg->kind == APARSE_ARGUMENT_SUBPARSERS)
+        {
+            for(size_t i = 0; i < missing_arg->children_count; i++)
+            {
+                const aparse_argument_t *subparser =
+                    &missing_arg->children[i];
+
+                if(subparser->kind == APARSE_ARGUMENT_SUBPARSER &&
+                   !aparse__completion_write_candidate(
+                        current_word,
+                        subparser->longopt))
+                {
+                    APARSE__ERROR(
+                            "aparse",
+                            "failed to write completion candidate");
+                    break;
+                }
+            }
+        }
+    }
+
+cleanup:
     aparse_destroy_result(&completion_result, config);
 }
 
