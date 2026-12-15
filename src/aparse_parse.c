@@ -1086,13 +1086,14 @@ aparse_error_t aparse__parse_recursive(
     }
 
     if(result->user_error != APARSE_UERR_BUILTIN_ACTION &&
-            (rc == APARSE_ERR_OK || result->missing_args.size == 0))
+       rc == APARSE_ERR_OK)
     {
-        aparse_error_t required_rc = aparse__check_required(
-                args, args_count, &scope, persistent->config, result);
-
-        if(rc == APARSE_ERR_OK || required_rc != APARSE_ERR_OK)
-            rc = required_rc;
+        rc = aparse__check_required(
+                args,
+                args_count,
+                &scope,
+                persistent->config,
+                result);
     }
         
     if(rc == APARSE_ERR_OK)
