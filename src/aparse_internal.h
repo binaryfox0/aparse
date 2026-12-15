@@ -118,6 +118,12 @@ typedef struct aparse__persistent_state
 bool aparse__config_is_valid(const aparse_config_t *config);
 const char *aparse__positional_name(const aparse_argument_t *arg);
 bool aparse__arg_is_array(const aparse_argument_t *arg);
+aparse_error_t aparse__parse_recursive(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        aparse_subcommand_node_t *node,
+        aparse__persistent_state_t *persistent,
+        aparse_result_t *result);
 void aparse__parse_win32_cmdline(
     const char *cmdstart,
     char **argv,

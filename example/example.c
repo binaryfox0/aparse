@@ -591,10 +591,11 @@ int main(int argc, char **argv)
         goto cleanup;
     }
 
-    if(!aparse_dispatch_request(&result, &config, 
-            "Reference CLI for testing aparse features.", 
-            NULL, 
-            "aparse-demo 1.0.0"))
+    if(!aparse_dispatch_request(
+                args, ARRSZ(args),
+                &result, &config,
+                "Reference CLI for testing aparse features.", 
+                NULL, "aparse-demo 1.0.0"))
         goto cleanup;
 
     printf("Parsed arguments:\n");

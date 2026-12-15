@@ -879,7 +879,7 @@ static void aparse__process_completion_request(
     // aparse_destroy_result(&completion_result, &completion_config);
 }
 
-static aparse_error_t aparse__parse_recursive(
+aparse_error_t aparse__parse_recursive(
         const aparse_argument_t *args,
         const size_t args_count,
         aparse_subcommand_node_t *node,
@@ -1028,26 +1028,29 @@ static aparse_error_t aparse__parse_recursive(
                 break;
 
             case APARSE_ARGUMENT_FLAG:
-                if(!arg->out_val)
+                if(persistent->parse_mode != APARSE__PARSE_MODE_DRY_RUN)
                 {
-                    rc = APARSE_ERR_INVALID_DESTINATION;
-                    break;
-                }
+                    if(!arg->out_val)
+                    {
+                        rc = APARSE_ERR_INVALID_DESTINATION;
+                        break;
+                    }
 
-                switch(arg->action)
-                {
-                    case APARSE_ACTION_STORE_TRUE:
-                        *(bool *)arg->out_val = true;
-                        break;
-                    case APARSE_ACTION_STORE_FALSE:
-                        *(bool *)arg->out_val = false;
-                        break;
-                    case APARSE_ACTION_COUNT:
-                        rc = aparse__increment_integer(arg);
-                        break;
-                    default:
-                        rc = APARSE_ERR_INVALID_SPEC;
-                        break;
+                    switch(arg->action)
+                    {
+                        case APARSE_ACTION_STORE_TRUE:
+                            *(bool *)arg->out_val = true;
+                            break;
+                        case APARSE_ACTION_STORE_FALSE:
+                            *(bool *)arg->out_val = false;
+                            break;
+                        case APARSE_ACTION_COUNT:
+                            rc = aparse__increment_integer(arg);
+                            break;
+                        default:
+                            rc = APARSE_ERR_INVALID_SPEC;
+                            break;
+                    }
                 }
 
                 /* Mark as seen so defaults don't overwrite the parsed value. */
@@ -1078,7 +1081,8 @@ static aparse_error_t aparse__parse_recursive(
                 }
 
                 rc = aparse__append_subcommand(
-                        node, subcmd, persistent->config, &child_node);
+                        &result->subcommand_root, subcmd, 
+                        persistent->config, &child_node);
                 if(rc != APARSE_ERR_OK)
                     break;
 

@@ -24,6 +24,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <assert.h>
 
 #include "aparse_internal.h"
 #include "aparse_array.h"
@@ -159,15 +160,15 @@ void aparse_print_completion_script(const aparse_result_t *result)
 /* ========================================================================= */
 
 static bool aparse__completion_write_candidate(
-        FILE *file,
         const char *prefix,
         const char *candidate)
 {
     size_t prefix_length = 0;
     size_t candidate_length = 0;
 
-    if(!file || !prefix || !candidate)
-        return false;
+    assert(prefix);
+    if(!candidate)
+        return true;
 
     prefix_length = strlen(prefix);
     candidate_length = strlen(candidate);
@@ -176,10 +177,10 @@ static bool aparse__completion_write_candidate(
        strncmp(prefix, candidate, prefix_length) != 0)
         return true;
 
-    if(fwrite(candidate, 1, candidate_length, file) != candidate_length)
+    if(fwrite(candidate, 1, candidate_length, stdout) != candidate_length)
         return false;
 
-    return fputc('\0', file) != EOF;
+    return fputc('\0', stdout) != EOF;
 }
 
 typedef struct
@@ -614,24 +615,6 @@ void aparse__print_completion_to_file(
     }
 
     /* Built-in actions are matched before user arguments by the parser. */
-    for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
-    {
-        const aparse_builtin_action_t *action = &config->builtin_actions[i];
-
-        if(action->shortopt &&
-           !aparse__completion_add_candidate(
-                &candidates, action->shortopt, config))
-            success = false;
-
-        if(success && action->longopt &&
-           !aparse__completion_add_candidate(
-                &candidates, action->longopt, config))
-            success = false;
-
-        if(!success)
-            break;
-    }
-
     frame_count = result->stack_frame_count;
     if(frame_count > APARSE_MAX_DEPTH)
         frame_count = APARSE_MAX_DEPTH;
@@ -666,7 +649,7 @@ void aparse__print_completion_to_file(
 
         for(size_t i = 0; i < candidates.size; i++)
         {
-            if(!aparse__completion_write_candidate(file, prefix, items[i]))
+            if(!aparse__completion_write_candidate(prefix, items[i]))
             {
                 APARSE__ERROR("aparse", "failed to write completion candidate");
                 break;
@@ -682,10 +665,17 @@ void aparse__print_completion_to_file(
 }
 
 void aparse_print_completion(
+        const aparse_argument_t *args,
+        const size_t args_count,
         const aparse_result_t *result,
         const aparse_config_t *config)
 {
     const aparse_completion_t *completion = NULL;
+    aparse__persistent_state_t persistent = {0};
+    aparse_result_t completion_result = {0};
+    aparse_error_t completion_rc = APARSE_ERR_OK;
+    aparse_stack_frame_t *frame = NULL;
+    const char *current_word = NULL;
 
     if(!result)
         return;
@@ -694,14 +684,47 @@ void aparse_print_completion(
         config = &aparse_default_config;
 
     completion = &result->completion;
-    aparse__print_completion_to_file(
-            stdout,
-            result,
-            aparse_array_get(
-                &completion->words,
-                const char *,
-                completion->current_word),
-            config);
+    persistent.argc = completion->words.size;
+    persistent.argv = completion->words.data;
+    persistent.config = config;
+    persistent.parse_mode = APARSE__PARSE_MODE_DRY_RUN;
+    persistent.current_idx = 1;
+
+    completion_rc = aparse__parse_recursive(
+            args, args_count, &completion_result.subcommand_root,
+            &persistent, &completion_result);
+    if(completion_rc == APARSE_ERR_OK)
+        return; 
+    
+    current_word = aparse_array_get(&completion->words, 
+            const char *, completion->current_word);
+    for(size_t i = 0; i < APARSE_BUILTIN_ACTION_COUNT; i++)
+    {
+        const aparse_builtin_action_t *action = &config->builtin_actions[i];
+        aparse__completion_write_candidate(
+                current_word,
+                action->shortopt);
+
+        aparse__completion_write_candidate(
+                current_word,
+                action->shortopt);
+    }
+
+
+    frame = &completion_result.stack[completion_result.stack_frame_count - 1];
+    for(size_t i = 0; i < frame->args_count; i++)
+    {
+        const aparse_argument_t *arg = &frame->args[i];
+        aparse__completion_write_candidate(
+                current_word,
+                arg->shortopt);
+
+        aparse__completion_write_candidate(
+                current_word,
+                arg->longopt);
+    }
+    
+    aparse_destroy_result(&completion_result, config);
 }
 
 void aparse__destroy_completion(

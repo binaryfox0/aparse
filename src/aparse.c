@@ -229,6 +229,8 @@ void aparse_destroy_result(
 }
 
 bool aparse_dispatch_request(
+        const aparse_argument_t *args,
+        const size_t args_count,
         aparse_result_t *result,
         const aparse_config_t *config,
         const char *description,
@@ -268,7 +270,7 @@ bool aparse_dispatch_request(
             break;
 
         case APARSE_BUILTIN_ACTION_COMPLETION:
-            aparse_print_completion(result, config);
+            aparse_print_completion(args, args_count, result, config);
             break;
             
         default:

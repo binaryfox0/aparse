@@ -765,6 +765,8 @@ void aparse_print_completion_script(
  * completion_fn, config supplies the configured built-in action spellings; 
  * NULL selects the default config. */
 void aparse_print_completion(
+        const aparse_argument_t *args,
+        const size_t args_count,
         const aparse_result_t *result,
         const aparse_config_t *config);
 
@@ -788,6 +790,8 @@ void aparse_destroy_result(
         const aparse_config_t *config);
 
 bool aparse_dispatch_request(
+        const aparse_argument_t *args,
+        const size_t args_count,
         aparse_result_t *result,
         const aparse_config_t *config,
         const char *description,
