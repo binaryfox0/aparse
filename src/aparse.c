@@ -74,13 +74,6 @@ void aparse__free(
         alloc->free(alloc->userdata, ptr);
 }
 
-bool aparse__strequal(
-        const char *s1, 
-        const char *s2)
-{
-    return s1 && s2 && strcmp(s1, s2) == 0;
-}
-
 
 static void *aparse__default_malloc(void *userdata, size_t size)
 {
@@ -222,13 +215,15 @@ void aparse_destroy_result(
         return;
 
     aparse__destroy_subcommand_node(&result->subcommand_root, allocator);
-    aparse_destroy_array(&result->strings, allocator);
+    aparse_destroy_array(&result->missing_args, allocator);
     aparse__free(allocator, result->cmdline_storage);
     aparse__destroy_completion(&result->completion, config);
     memset(result, 0, sizeof(*result));
 }
 
 bool aparse_dispatch_request(
+        const aparse_argument_t *args,
+        const size_t args_count,
         aparse_result_t *result,
         const aparse_config_t *config,
         const char *description,
@@ -268,7 +263,7 @@ bool aparse_dispatch_request(
             break;
 
         case APARSE_BUILTIN_ACTION_COMPLETION:
-            aparse_print_completion(result, config);
+            aparse_print_completion(args, args_count, result, config);
             break;
             
         default:

@@ -657,7 +657,9 @@ typedef struct
      * cmdline_storage. */
     const char *program;
 
-    aparse_array_t strings;
+    char *const *unexpected_args;
+    size_t unexpected_args_count;
+    aparse_array_t missing_args;
 
     /* Input value associated with a conversion or command error. */
     const char *value;
@@ -765,6 +767,8 @@ void aparse_print_completion_script(
  * completion_fn, config supplies the configured built-in action spellings; 
  * NULL selects the default config. */
 void aparse_print_completion(
+        const aparse_argument_t *args,
+        const size_t args_count,
         const aparse_result_t *result,
         const aparse_config_t *config);
 
@@ -788,6 +792,8 @@ void aparse_destroy_result(
         const aparse_config_t *config);
 
 bool aparse_dispatch_request(
+        const aparse_argument_t *args,
+        const size_t args_count,
         aparse_result_t *result,
         const aparse_config_t *config,
         const char *description,

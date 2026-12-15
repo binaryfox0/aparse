@@ -31,6 +31,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <assert.h>
 
 aparse_error_t aparse__value_error(
         aparse_result_t *result,
@@ -261,8 +262,9 @@ aparse_error_t aparse__process_primitive(
 {
     aparse_error_t rc = APARSE_ERR_OK;
 
-    if(!arg || !carg || !result)
-        return APARSE_ERR_INVALID_ARGUMENT;
+    assert(arg);
+    assert(carg);
+    assert(result);
     if(!arg->out_val)
         return APARSE_ERR_INVALID_DESTINATION;
 

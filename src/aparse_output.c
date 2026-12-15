@@ -719,12 +719,14 @@ static void aparse__print_usage_group(
         const int indent,
         int *current_col)
 {
-    if(!result || !result->arg || !current_col)
+    const aparse_stack_frame_t *frame = NULL;
+    if(!result || !current_col)
         return;
 
-    for(size_t i = 0; i < result->arg_count; i++)
+    frame = &result->stack[result->stack_frame_count - 1];
+    for(size_t i = 0; i < frame->args_count; i++)
     {
-        const aparse_argument_t *arg = &result->arg[i];
+        const aparse_argument_t *arg = &frame->args[i];
 
         if(aparse__arg_is_optional(arg) != optional)
             continue;
@@ -779,25 +781,6 @@ void aparse_print_usage(
 /* ========================================================================= */
 /* MARK: Error output                                                        */
 /* ========================================================================= */
-
-static void aparse__print_string_list(
-        FILE *file,
-        const aparse_array_t *strings)
-{
-    if(!file || !strings || !strings->data)
-        return;
-
-    for(size_t i = 0; i < strings->size; i++)
-    {
-        if(i > 0)
-            fputs(", ", file);
-
-        fputs(
-                APARSE__NULL_TO_EMPTY(
-                    ((const char **)strings->data)[i]),
-                file);
-    }
-}
 
 void aparse_print_error(
         const aparse_result_t *result,
@@ -897,14 +880,32 @@ void aparse_print_error(
         case APARSE_UERR_UNEXPECTED_ARGUMENT:
             aparse__log_prefix(program_name, APARSE__ERROR_LABEL);
             fputs("unrecognized argument: ", APARSE__STREAM);
-            aparse__print_string_list(APARSE__STREAM, &result->strings);
+            for(size_t i = 0; i < result->unexpected_args_count; i++)
+            {
+                if(i > 0)
+                    fputs(", ", APARSE__STREAM);
+
+                fputs(APARSE__NULL_TO_EMPTY(result->unexpected_args[i]),
+                        APARSE__STREAM);
+            }
             fputc('\n', APARSE__STREAM);
             break;
 
         case APARSE_UERR_MISSING_POSITIONAL:
             aparse__log_prefix(program_name, APARSE__ERROR_LABEL);
             fputs("the following arguments are required: ", APARSE__STREAM);
-            aparse__print_string_list(APARSE__STREAM, &result->strings);
+            for(size_t i = 0; i < result->missing_args.size; i++)
+            {
+                const aparse_argument_t *arg = NULL;
+
+                if(i > 0)
+                    fputs(", ", APARSE__STREAM);
+
+                arg = ((const aparse_argument_t **)result->missing_args.data)[i];
+                fputs(
+                        APARSE__NULL_TO_EMPTY(aparse__positional_name(arg)),
+                        APARSE__STREAM);
+            }
             fputc('\n', APARSE__STREAM);
             break;
 

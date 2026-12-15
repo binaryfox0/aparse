@@ -27,6 +27,8 @@
 
 #include <aparse/aparse.h>
 
+typedef struct aparse__persistent_state aparse__persistent_state_t;
+
 aparse_error_t aparse__value_error(
         aparse_result_t *result,
         const aparse_argument_t *arg,

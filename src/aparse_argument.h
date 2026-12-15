@@ -2,16 +2,55 @@
 #define APARSE_ARGUMENT_H
 
 #include <aparse/aparse.h>
+#include "avdec_compiler.h"
 
-static inline bool aparse__arg_contain_subargs(
+#define APARSE__ARG(x) ((const aparse_argument_t *)(uintptr_t)(x))
+
+static APARSE__INLINE bool aparse__arg_contain_subargs(
         const aparse_argument_t *arg)
 {
     aparse_argument_kind_t kind = arg->kind;
     return kind == APARSE_ARGUMENT_SUBPARSER ||
         kind == APARSE_ARGUMENT_SUBPARSERS ||
         kind == APARSE_ARGUMENT_EXTENSION;
-
 }
+
+static APARSE__INLINE bool aparse__arg_is_builtin(
+        const aparse_argument_t *arg)
+{
+    uintptr_t value = (uintptr_t)arg;
+    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
+}
+
+static APARSE__INLINE bool aparse__arg_is_positional(
+        const aparse_argument_t *arg)
+{
+    return arg && !aparse__arg_is_builtin(arg) &&
+           (arg->kind == APARSE_ARGUMENT_SUBPARSERS || 
+            arg->kind == APARSE_ARGUMENT_POSITIONAL);
+}
+
+/* Name of a positional/command as shown to the user: metavar wins. */
+static APARSE__INLINE const char *aparse__positional_name(
+        const aparse_argument_t *arg)
+{
+    if(!arg)
+        return "";
+    if(arg->metavar)
+        return arg->metavar;
+    if(arg->longopt)
+        return arg->longopt;
+    if(arg->shortopt)
+        return arg->shortopt;
+    return "";
+}
+
+static APARSE__INLINE bool aparse__arg_is_array(const aparse_argument_t *arg)
+{
+    return arg && arg->action == APARSE_ACTION_APPEND || 
+            APARSE_NARGS_MODE(arg->nargs) != APARSE_NARGS_NONE;
+}
+
 
 aparse_argument_t *aparse__args_deep_copy(
         const aparse_argument_t *args,
@@ -31,5 +70,12 @@ const aparse_argument_t *aparse__arg_find_by_name(
 size_t aparse__args_count(
         const aparse_argument_t *args,
         const size_t args_count);
+
+const aparse_argument_t *aparse__arg_find_corresponding(
+        const aparse_argument_t *src_args,
+        const size_t src_args_count,
+        const aparse_argument_t *target_args,
+        const size_t target_args_count,
+        const aparse_argument_t *src_arg);
 
 #endif /* APARSE_ARGUMENT_H */
