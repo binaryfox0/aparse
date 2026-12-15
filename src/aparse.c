@@ -222,7 +222,7 @@ void aparse_destroy_result(
         return;
 
     aparse__destroy_subcommand_node(&result->subcommand_root, allocator);
-    aparse_destroy_array(&result->strings, allocator);
+    aparse_destroy_array(&result->missing_args, allocator);
     aparse__free(allocator, result->cmdline_storage);
     aparse__destroy_completion(&result->completion, config);
     memset(result, 0, sizeof(*result));

@@ -657,7 +657,9 @@ typedef struct
      * cmdline_storage. */
     const char *program;
 
-    aparse_array_t strings;
+    char *const *unexpected_args;
+    size_t unexpected_args_count;
+    aparse_array_t missing_args;
 
     /* Input value associated with a conversion or command error. */
     const char *value;

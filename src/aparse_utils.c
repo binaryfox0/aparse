@@ -73,24 +73,3 @@ bool aparse__config_is_valid(
 /* ========================================================================= */
 /* MARK: Argument helpers                                                    */
 /* ========================================================================= */
-
-/* Name of a positional/command as shown to the user: metavar wins. */
-const char *aparse__positional_name(
-        const aparse_argument_t *arg)
-{
-    if(!arg)
-        return "";
-    if(arg->metavar)
-        return arg->metavar;
-    if(arg->longopt)
-        return arg->longopt;
-    if(arg->shortopt)
-        return arg->shortopt;
-    return "";
-}
-
-bool aparse__arg_is_array(const aparse_argument_t *arg)
-{
-    return arg && arg->action == APARSE_ACTION_APPEND || 
-            APARSE_NARGS_MODE(arg->nargs) != APARSE_NARGS_NONE;
-}

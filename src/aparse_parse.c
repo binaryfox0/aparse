@@ -525,7 +525,6 @@ static aparse_error_t aparse__check_required_impl(
         const aparse_argument_t *arg = &args[i];
         aparse_error_t rc = APARSE_ERR_OK;
         size_t state_idx = 0;
-        const char *name = NULL;
 
         if(arg->kind == APARSE_ARGUMENT_EXTENSION)
         {
@@ -555,13 +554,10 @@ static aparse_error_t aparse__check_required_impl(
 
         *missing = true;
         result->user_error = APARSE_UERR_MISSING_POSITIONAL;
-        if(!result->arg)
-            result->arg = arg;
 
-        name = aparse__positional_name(arg);
         rc = aparse__array_append(
-                &result->strings, sizeof(const char *),
-                &name, config);
+                &result->missing_args, sizeof(aparse_argument_t*),
+                &arg, config);
 
         if(rc != APARSE_ERR_OK)
         {
@@ -931,17 +927,9 @@ aparse_error_t aparse__parse_recursive(
 
             had_unexpected = true;
             result->user_error = APARSE_UERR_UNEXPECTED_ARGUMENT;
-            rc = aparse__array_append(
-                    &result->strings, sizeof(const char*),
-                    &carg, persistent->config);
-            if(rc != APARSE_ERR_OK)
-            {
-                APARSE__ERROR("aparse", 
-                        "failed to add unknown argument to result: %s",
-                        aparse_strerror(rc));
-                break;
-            }
-            continue;
+            result->unexpected_args = &persistent->argv[persistent->current_idx - 1];
+            result->unexpected_args_count = persistent->argc - persistent->current_idx + 1;
+            break;
         }
 
         if(aparse__arg_is_special(arg))
@@ -1114,7 +1102,9 @@ aparse_error_t aparse__parse_recursive(
                 &scope, persistent->config, result);
     if(rc == APARSE_ERR_OK)
         aparse__scope_finalize(args, args_count, &scope);
-    if(rc != APARSE_ERR_OK)
+
+    /* only one stack frame could be captured */
+    if(rc != APARSE_ERR_OK && result->stack_frame_count != 0)
     {
         memcpy(result->stack, persistent->stack,
                 sizeof(result->stack[0]) * persistent->depth);

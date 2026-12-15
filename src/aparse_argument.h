@@ -30,6 +30,28 @@ static APARSE__INLINE bool aparse__arg_is_positional(
             arg->kind == APARSE_ARGUMENT_POSITIONAL);
 }
 
+/* Name of a positional/command as shown to the user: metavar wins. */
+static APARSE__INLINE const char *aparse__positional_name(
+        const aparse_argument_t *arg)
+{
+    if(!arg)
+        return "";
+    if(arg->metavar)
+        return arg->metavar;
+    if(arg->longopt)
+        return arg->longopt;
+    if(arg->shortopt)
+        return arg->shortopt;
+    return "";
+}
+
+static APARSE__INLINE bool aparse__arg_is_array(const aparse_argument_t *arg)
+{
+    return arg && arg->action == APARSE_ACTION_APPEND || 
+            APARSE_NARGS_MODE(arg->nargs) != APARSE_NARGS_NONE;
+}
+
+
 aparse_argument_t *aparse__args_deep_copy(
         const aparse_argument_t *args,
         const size_t args_count,
