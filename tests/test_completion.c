@@ -22,9 +22,31 @@
  * SOFTWARE.
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <io.h>
+
+#define TEST_DUP _dup
+#define TEST_DUP2 _dup2
+#define TEST_CLOSE _close
+#define TEST_FILENO _fileno
+#define TEST_STDOUT_FILENO 1
+#else
+#include <unistd.h>
+
+#define TEST_DUP dup
+#define TEST_DUP2 dup2
+#define TEST_CLOSE close
+#define TEST_FILENO fileno
+#define TEST_STDOUT_FILENO STDOUT_FILENO
+#endif
 
 #include <aparse/aparse.h>
 #include "aparse_internal.h"
@@ -36,6 +58,7 @@ typedef struct
     const char *const *values;
     size_t count;
 } test_completion_set_t;
+
 
 static bool test_completion_emit_set(
         void *userdata,
@@ -62,9 +85,302 @@ static bool test_completion_emit_set(
     return true;
 }
 
+
+static bool test_completion_file_contains(FILE *file, const char *expected)
+{
+    char candidate[128] = {0};
+    size_t length = 0;
+    int ch = 0;
+
+    if(!file || !expected)
+        return false;
+
+    rewind(file);
+
+    while((ch = fgetc(file)) != EOF)
+    {
+        if(ch == '\0')
+        {
+            candidate[length] = '\0';
+
+            if(strcmp(candidate, expected) == 0)
+                return true;
+
+            length = 0;
+            continue;
+        }
+
+        if(length + 1 >= sizeof(candidate))
+            return false;
+
+        candidate[length++] = (char)ch;
+    }
+
+    return false;
+}
+
+
+static size_t test_completion_file_index(FILE *file, const char *expected)
+{
+    char candidate[128] = {0};
+    size_t length = 0;
+    size_t index = 0;
+    int ch = 0;
+
+    if(!file || !expected)
+        return SIZE_MAX;
+
+    rewind(file);
+
+    while((ch = fgetc(file)) != EOF)
+    {
+        if(ch == '\0')
+        {
+            candidate[length] = '\0';
+
+            if(strcmp(candidate, expected) == 0)
+                return index;
+
+            length = 0;
+            index++;
+            continue;
+        }
+
+        if(length + 1 >= sizeof(candidate))
+            return SIZE_MAX;
+
+        candidate[length++] = (char)ch;
+    }
+
+    return SIZE_MAX;
+}
+
+
+/*
+ * Redirect stdout to the supplied temporary file.
+ *
+ * The original stdout file descriptor is duplicated so it can be restored
+ * after completion output has been generated.
+ */
+static bool test_stdout_redirect(FILE *file, int *saved_stdout)
+{
+    int stdout_copy = -1;
+
+    if(!file || !saved_stdout)
+        return false;
+
+    *saved_stdout = -1;
+
+    if(fflush(stdout) != 0)
+        return false;
+
+    stdout_copy = TEST_DUP(TEST_STDOUT_FILENO);
+    if(stdout_copy < 0)
+        return false;
+
+    if(TEST_DUP2(TEST_FILENO(file), TEST_STDOUT_FILENO) < 0)
+    {
+        TEST_CLOSE(stdout_copy);
+        return false;
+    }
+
+    clearerr(stdout);
+
+    *saved_stdout = stdout_copy;
+
+    return true;
+}
+
+
+/*
+ * Restore stdout to its original file descriptor.
+ */
+static bool test_stdout_restore(int saved_stdout)
+{
+    bool success = true;
+
+    if(saved_stdout < 0)
+        return false;
+
+    if(fflush(stdout) != 0)
+        success = false;
+
+    if(TEST_DUP2(saved_stdout, TEST_STDOUT_FILENO) < 0)
+        success = false;
+
+    if(TEST_CLOSE(saved_stdout) < 0)
+        success = false;
+
+    clearerr(stdout);
+
+    return success;
+}
+
+
+/*
+ * Execute the public completion printer while capturing stdout.
+ */
+static bool test_completion_print_result(
+        FILE *file,
+        const aparse_argument_t *args,
+        size_t args_count,
+        const aparse_result_t *result)
+{
+    int saved_stdout = -1;
+    bool success = false;
+
+    if(!test_stdout_redirect(file, &saved_stdout))
+        return false;
+
+    aparse_print_completion(
+            args,
+            args_count,
+            result,
+            &aparse_default_config);
+
+    success = test_stdout_restore(saved_stdout);
+
+    return success;
+}
+
+
+/*
+ * Build and execute a builtin __complete request.
+ *
+ * The supplied words represent the shell's current command-line words.
+ * current_word identifies the word currently being completed.
+ *
+ * The generated request follows the same protocol used by
+ * test_completion_recommends_subcommands_for_builtin_request().
+ */
+#define TEST_COMPLETION_MAX_WORDS 8
+#define TEST_COMPLETION_LINE_SIZE 512
+
+static bool test_completion_print(
+        FILE *file,
+        const aparse_argument_t *args,
+        size_t args_count,
+        const char *const *words,
+        size_t words_count,
+        size_t current_word)
+{
+    char *argv[7 + TEST_COMPLETION_MAX_WORDS] = {0};
+    char current_word_index[16] = {0};
+    char line[TEST_COMPLETION_LINE_SIZE] = {0};
+    size_t line_length = 0;
+    size_t word_length = 0;
+    size_t i = 0;
+    int argc = 0;
+    int written = 0;
+    aparse_result_t completion_result = {0};
+    aparse_error_t rc = APARSE_ERR_OK;
+    bool success = false;
+
+    if(!file || !words || words_count == 0 ||
+       words_count > TEST_COMPLETION_MAX_WORDS ||
+       current_word >= words_count)
+    {
+        return false;
+    }
+
+    written = snprintf(
+            current_word_index,
+            sizeof(current_word_index),
+            "%zu",
+            current_word);
+
+    if(written < 0 || (size_t)written >= sizeof(current_word_index))
+        goto cleanup;
+
+    /*
+     * Build the shell completion request.
+     */
+    argv[0] = (char *)"test-app";
+    argv[1] = (char *)"__complete";
+    argv[2] = (char *)"bash";
+    argv[3] = current_word_index;
+    argv[4] = (char *)"0";
+    argv[5] = line;
+    argv[6] = (char *)"=:";
+
+    /*
+     * Append the original command-line words and construct COMP_LINE.
+     */
+    for(i = 0; i < words_count; i++)
+    {
+        if(!words[i])
+            goto cleanup;
+
+        argv[7 + i] = (char *)words[i];
+
+        if(i > 0)
+        {
+            if(line_length + 1 >= sizeof(line))
+                goto cleanup;
+
+            line[line_length++] = ' ';
+        }
+
+        word_length = strlen(words[i]);
+
+        if(word_length > sizeof(line) - line_length - 1)
+            goto cleanup;
+
+        memcpy(line + line_length, words[i], word_length);
+
+        line_length += word_length;
+        line[line_length] = '\0';
+    }
+
+    argc = (int)(7 + words_count);
+
+    /*
+     * Parse the builtin completion request.
+     */
+    rc = aparse_parse_from_argv(
+            argc,
+            argv,
+            args,
+            args_count,
+            &aparse_default_config,
+            &completion_result);
+
+    if(rc != APARSE_ERR_USER ||
+       completion_result.user_error != APARSE_UERR_BUILTIN_ACTION ||
+       completion_result.builtin_action != APARSE_BUILTIN_ACTION_COMPLETION)
+    {
+        goto cleanup;
+    }
+
+    /*
+     * Print using the public API.
+     */
+    success = test_completion_print_result(
+            file,
+            args,
+            args_count,
+            &completion_result);
+
+cleanup:
+    aparse_destroy_result(
+            &completion_result,
+            &aparse_default_config);
+
+    return success;
+}
+
+
+/*
+ * Completion script argument tests.
+ */
+
 TEST test_completion_script_separate_value(void)
 {
-    char *argv[] = {(char *)"test-app", (char *)"--completion-script", (char *)"bash"};
+    char *argv[] = {
+        (char *)"test-app",
+        (char *)"--completion-script",
+        (char *)"bash"
+    };
     aparse_result_t result = {0};
     aparse_error_t rc = APARSE_ERR_OK;
 
@@ -81,13 +397,19 @@ TEST test_completion_script_separate_value(void)
     ASSERT_EQ(APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, result.builtin_action);
     ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion.shell);
     ASSERT_STR_EQ("test-app", result.program);
+
     aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
+
 TEST test_completion_script_inline_value(void)
 {
-    char *argv[] = {(char *)"test-app", (char *)"--completion-script=bash"};
+    char *argv[] = {
+        (char *)"test-app",
+        (char *)"--completion-script=bash"
+    };
     aparse_result_t result = {0};
     aparse_error_t rc = APARSE_ERR_OK;
 
@@ -102,13 +424,19 @@ TEST test_completion_script_inline_value(void)
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, result.builtin_action);
     ASSERT_EQ(APARSE_COMPLETION_BASH, result.completion.shell);
+
     aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
+
 TEST test_completion_script_missing_value_uses_builtin_marker(void)
 {
-    char *argv[] = {(char *)"test-app", (char *)"--completion-script"};
+    char *argv[] = {
+        (char *)"test-app",
+        (char *)"--completion-script"
+    };
     aparse_result_t result = {0};
     aparse_error_t rc = APARSE_ERR_OK;
 
@@ -122,10 +450,15 @@ TEST test_completion_script_missing_value_uses_builtin_marker(void)
 
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
-    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, (uintptr_t)result.arg);
+    ASSERT_EQ(
+            (uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
+            (uintptr_t)result.arg);
+
     aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_script_invalid_value_uses_builtin_marker(void)
 {
@@ -147,66 +480,38 @@ TEST test_completion_script_invalid_value_uses_builtin_marker(void)
 
     ASSERT_EQ(APARSE_ERR_USER, rc);
     ASSERT_EQ(APARSE_UERR_VERIFICATION, result.user_error);
-    ASSERT_EQ((uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, (uintptr_t)result.arg);
+    ASSERT_EQ(
+            (uintptr_t)APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
+            (uintptr_t)result.arg);
     ASSERT_STR_EQ("fish", result.value);
     ASSERT_EQ(APARSE_COMPLETION_NONE, result.completion.shell);
+
     aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
 
-static bool test_completion_file_contains(FILE *file, const char *expected)
-{
-    char candidate[128] = {0};
-    size_t length = 0;
-    int ch = 0;
-
-    if(!file || !expected)
-        return false;
-
-    rewind(file);
-
-    while((ch = fgetc(file)) != EOF)
-    {
-        if(ch == '\0')
-        {
-            candidate[length] = '\0';
-            if(strcmp(candidate, expected) == 0)
-                return true;
-
-            length = 0;
-            continue;
-        }
-
-        if(length + 1 >= sizeof(candidate))
-            return false;
-
-        candidate[length++] = (char)ch;
-    }
-
-    return false;
-}
+/*
+ * Argument and extension completion tests.
+ */
 
 TEST test_completion_uses_argument_definitions_and_extensions(void)
 {
-    static const char *const mode_values[] = {"json", "yaml"};
-    static test_completion_set_t mode_completion = {
-        mode_values, sizeof(mode_values) / sizeof(mode_values[0])
-    };
     char *mode = NULL;
     bool root_flag = false;
     bool child_flag = false;
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
             .type = APARSE_TYPE_STRING,
             .longopt = "--mode",
             .out_val = &mode,
-            .size = APARSE_STRING_UNBOUNDED,
-            .userdata = &mode_completion,
-            .completion_fn = test_completion_emit_set
+            .size = APARSE_STRING_UNBOUNDED
         }
     };
+
     const aparse_argument_t child_args[] = {
         {
             .kind = APARSE_ARGUMENT_FLAG,
@@ -217,6 +522,7 @@ TEST test_completion_uses_argument_definitions_and_extensions(void)
             .size = sizeof(child_flag)
         }
     };
+
     const aparse_argument_t commands[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSER,
@@ -225,6 +531,7 @@ TEST test_completion_uses_argument_definitions_and_extensions(void)
             .children_count = sizeof(child_args) / sizeof(child_args[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -245,31 +552,31 @@ TEST test_completion_uses_argument_definitions_and_extensions(void)
             .children_count = sizeof(commands) / sizeof(commands[0])
         }
     };
-    char *argv[] = {(char *)"test-app", (char *)"build"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
+    static const char *const words[] = {
+        "test-app", "build", ""
+    };
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            2, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_OK, rc);
-    ASSERT_EQ(2, result.stack_frame_count);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    
-    aparse__print_completion_to_file(
-            file, &result, "--", &aparse_default_config);
+    /* Completion context comes from the builtin request, not a normal parse. */
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
 
+    ASSERT(test_completion_file_contains(file, "--mode"));
     ASSERT(test_completion_file_contains(file, "--child-only"));
     ASSERT(test_completion_file_contains(file, "--root-only"));
     ASSERT(!test_completion_file_contains(file, "build"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
@@ -279,7 +586,13 @@ TEST test_completion_callback_from_extension(void)
     static test_completion_set_t mode_completion = {
         mode_values, sizeof(mode_values) / sizeof(mode_values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "--mode", "y"
+    };
+
     char *mode = NULL;
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
@@ -291,6 +604,7 @@ TEST test_completion_callback_from_extension(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -298,31 +612,28 @@ TEST test_completion_callback_from_extension(void)
             .children_count = sizeof(extension_args) / sizeof(extension_args[0])
         }
     };
-    char *argv[] = {(char *)"test-app", (char *)"--mode"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            2, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "y", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
 
     ASSERT(test_completion_file_contains(file, "yaml"));
     ASSERT(!test_completion_file_contains(file, "json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_supports_nested_extensions(void)
 {
@@ -330,7 +641,21 @@ TEST test_completion_supports_nested_extensions(void)
     static test_completion_set_t completion = {
         values, sizeof(values) / sizeof(values[0])
     };
+
+    static const char *const value_words[] = {
+        "test-app", "--nested-mode", "y"
+    };
+
+    static const char *const option_words[] = {
+        "test-app", "--nested"
+    };
+
+    static const char *const attached_words[] = {
+        "test-app", "--nested-mode=y"
+    };
+
     char *mode = NULL;
+
     const aparse_argument_t nested_args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
@@ -342,6 +667,7 @@ TEST test_completion_supports_nested_extensions(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t inner_extension[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -349,6 +675,7 @@ TEST test_completion_supports_nested_extensions(void)
             .children_count = sizeof(nested_args) / sizeof(nested_args[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -356,59 +683,68 @@ TEST test_completion_supports_nested_extensions(void)
             .children_count = sizeof(inner_extension) / sizeof(inner_extension[0])
         }
     };
-    char *argv[] = {(char *)"test-app", (char *)"--nested-mode"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
 
-    rc = aparse_parse_from_argv(
-            2, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
-
+    /*
+     * Nested extension value completion.
+     */
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "y", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            value_words,
+            sizeof(value_words) / sizeof(value_words[0]),
+            2));
 
     ASSERT(test_completion_file_contains(file, "yaml"));
     ASSERT(!test_completion_file_contains(file, "json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
 
-    /* Nested extensions also expose their option spellings and attached values. */
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_OK, rc);
-
+    /*
+     * Nested extension option spelling completion.
+     */
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "--nested", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            option_words,
+            sizeof(option_words) / sizeof(option_words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "--nested-mode"));
 
     fclose(file);
+
+    /*
+     * Nested extension attached-value completion.
+     */
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "--nested-mode=y", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            attached_words,
+            sizeof(attached_words) / sizeof(attached_words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "--nested-mode=yaml"));
     ASSERT(!test_completion_file_contains(file, "--nested-mode=json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_positional_callback_from_extension(void)
 {
@@ -416,7 +752,13 @@ TEST test_completion_positional_callback_from_extension(void)
     static test_completion_set_t completion = {
         values, sizeof(values) / sizeof(values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "rel"
+    };
+
     char *mode = NULL;
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_POSITIONAL,
@@ -428,6 +770,7 @@ TEST test_completion_positional_callback_from_extension(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -435,35 +778,252 @@ TEST test_completion_positional_callback_from_extension(void)
             .children_count = sizeof(extension_args) / sizeof(extension_args[0])
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_POSITIONAL, result.user_error);
-    ASSERT(result.arg == &extension_args[0]);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "rel", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "release"));
     ASSERT(!test_completion_file_contains(file, "debug"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
+
+/*
+ * Subcommand completion tests.
+ */
+
+TEST test_completion_drops_child_frame_after_parent_resumes(void)
+{
+    static const char *const words[] = {
+        "test-app", "build", "a", "--release", ""
+    };
+
+    char *source = NULL;
+    bool root_release = false;
+    bool child_only = false;
+
+    const aparse_argument_t build_args[] = {
+        APARSE_EZ_POSITIONAL_STRING("SOURCE", &source, "Source directory"),
+        APARSE_EZ_FLAG(NULL, "--child-only", &child_only,
+                "Child-only option")
+    };
+
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG(NULL, "--release", &root_release,
+                "Enable release mode"),
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+
+    FILE *file = NULL;
+
+    file = tmpfile();
+    ASSERT(file != NULL);
+
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            4));
+
+    ASSERT(test_completion_file_contains(file, "--release"));
+    ASSERT(!test_completion_file_contains(file, "--child-only"));
+
+    fclose(file);
+
+    PASS();
+}
+
+
+TEST test_completion_completes_current_positional_in_deepest_frame(void)
+{
+    static const char *const values[] = {
+        "alpha", "amber", "beta"
+    };
+    static test_completion_set_t completion = {
+        values, sizeof(values) / sizeof(values[0])
+    };
+    static const char *const words[] = {
+        "test-app", "build", "a"
+    };
+
+    char *source = NULL;
+    bool root_release = false;
+    bool child_only = false;
+
+    const aparse_argument_t build_args[] = {
+        {
+            .kind = APARSE_ARGUMENT_POSITIONAL,
+            .type = APARSE_TYPE_STRING,
+            .metavar = "SOURCE",
+            .out_val = &source,
+            .size = APARSE_STRING_UNBOUNDED,
+            .userdata = &completion,
+            .completion_fn = test_completion_emit_set
+        },
+        APARSE_EZ_FLAG(NULL, "--child-only", &child_only,
+                "Child-only option")
+    };
+
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG(NULL, "--release", &root_release,
+                "Enable release mode"),
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+
+    FILE *file = NULL;
+
+    file = tmpfile();
+    ASSERT(file != NULL);
+
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
+
+    ASSERT(test_completion_file_contains(file, "alpha"));
+    ASSERT(test_completion_file_contains(file, "amber"));
+    ASSERT(!test_completion_file_contains(file, "beta"));
+
+    fclose(file);
+
+    PASS();
+}
+
+
+TEST test_completion_uses_deepest_frame_before_parent_for_current_word(void)
+{
+    static const char *const words[] = {
+        "test-app", "build", "a", ""
+    };
+
+    char *source = NULL;
+    bool root_release = false;
+    bool child_only = false;
+
+    const aparse_argument_t build_args[] = {
+        APARSE_EZ_POSITIONAL_STRING("SOURCE", &source, "Source directory"),
+        APARSE_EZ_FLAG(NULL, "--child-only", &child_only,
+                "Child-only option")
+    };
+
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG(NULL, "--release", &root_release,
+                "Enable release mode"),
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+
+    FILE *file = NULL;
+    size_t child_index = 0;
+    size_t parent_index = 0;
+
+    file = tmpfile();
+    ASSERT(file != NULL);
+
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            3));
+
+    child_index = test_completion_file_index(file, "--child-only");
+    parent_index = test_completion_file_index(file, "--release");
+
+    ASSERT(child_index != SIZE_MAX);
+    ASSERT(parent_index != SIZE_MAX);
+    ASSERT(child_index < parent_index);
+
+    fclose(file);
+
+    PASS();
+}
+
+
+TEST test_completion_keeps_child_frame_when_input_ends_in_child(void)
+{
+    static const char *const words[] = {
+        "test-app", "build", ""
+    };
+
+    char *source = NULL;
+    bool root_release = false;
+    bool child_only = false;
+
+    const aparse_argument_t build_args[] = {
+        APARSE_EZ_POSITIONAL_STRING("SOURCE", &source, "Source directory"),
+        APARSE_EZ_FLAG(NULL, "--child-only", &child_only,
+                "Child-only option")
+    };
+
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG(NULL, "--release", &root_release,
+                "Enable release mode"),
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+
+    FILE *file = NULL;
+
+    file = tmpfile();
+    ASSERT(file != NULL);
+
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
+
+    ASSERT(test_completion_file_contains(file, "--release"));
+    ASSERT(test_completion_file_contains(file, "--child-only"));
+
+    fclose(file);
+
+    PASS();
+}
+
+
 TEST test_completion_subcommands_are_discovered_from_scope(void)
 {
+    static const char *const words[] = {
+        "test-app", "b"
+    };
+
     const aparse_argument_t commands[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSER,
@@ -474,6 +1034,7 @@ TEST test_completion_subcommands_are_discovered_from_scope(void)
             .longopt = "clean"
         }
     };
+
     const aparse_argument_t subparser_args[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSERS,
@@ -481,6 +1042,7 @@ TEST test_completion_subcommands_are_discovered_from_scope(void)
             .children_count = sizeof(commands) / sizeof(commands[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -488,30 +1050,25 @@ TEST test_completion_subcommands_are_discovered_from_scope(void)
             .children_count = sizeof(subparser_args) / sizeof(subparser_args[0])
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_POSITIONAL, result.user_error);
-    ASSERT_EQ(1, result.stack_frame_count);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "b", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "build"));
     ASSERT(!test_completion_file_contains(file, "clean"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
@@ -528,6 +1085,7 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
             .longopt = "clean"
         }
     };
+
     const aparse_argument_t nested_extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSERS,
@@ -535,6 +1093,7 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
             .children_count = sizeof(commands) / sizeof(commands[0])
         }
     };
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -543,6 +1102,7 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
                     sizeof(nested_extension_args[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -550,6 +1110,7 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
             .children_count = sizeof(extension_args) / sizeof(extension_args[0])
         }
     };
+
     char *argv[] = {
         (char *)"test-app",
         (char *)"__complete",
@@ -561,6 +1122,7 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
         (char *)"test-app",
         (char *)"bu"
     };
+
     aparse_result_t result = {0};
     aparse_error_t rc = APARSE_ERR_OK;
     const char *prefix = NULL;
@@ -584,22 +1146,28 @@ TEST test_completion_recommends_subcommands_for_builtin_request(void)
             &result.completion.words,
             const char *,
             result.completion.current_word);
+
     ASSERT(prefix != NULL);
     ASSERT_STR_EQ("bu", prefix);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, prefix, &aparse_default_config);
+    ASSERT(test_completion_print_result(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            &result));
 
     ASSERT(test_completion_file_contains(file, "build"));
     ASSERT(!test_completion_file_contains(file, "clean"));
 
     fclose(file);
     aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_attached_callback_from_extension(void)
 {
@@ -607,7 +1175,13 @@ TEST test_completion_attached_callback_from_extension(void)
     static test_completion_set_t mode_completion = {
         mode_values, sizeof(mode_values) / sizeof(mode_values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "--mode=y"
+    };
+
     char *mode = NULL;
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
@@ -619,6 +1193,7 @@ TEST test_completion_attached_callback_from_extension(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -626,56 +1201,55 @@ TEST test_completion_attached_callback_from_extension(void)
             .children_count = sizeof(extension_args) / sizeof(extension_args[0])
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_OK, rc);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "--mode=y", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "--mode=yaml"));
     ASSERT(!test_completion_file_contains(file, "--mode=json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
+
 TEST test_completion_script_action_suggests_bash(void)
 {
-    char *argv[] = {(char *)"test-app", (char *)"--completion-script"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+    static const char *const words[] = {
+        "test-app", "--completion-script", "b"
+    };
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            2, argv, NULL, 0, &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "b", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            NULL,
+            0,
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
 
     ASSERT(test_completion_file_contains(file, "bash"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_attached_value_for_option_without_dash_prefix(void)
 {
@@ -683,7 +1257,13 @@ TEST test_completion_attached_value_for_option_without_dash_prefix(void)
     static test_completion_set_t mode_completion = {
         mode_values, sizeof(mode_values) / sizeof(mode_values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "mode=y"
+    };
+
     char *mode = NULL;
+
     const aparse_argument_t nested_args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
@@ -695,6 +1275,7 @@ TEST test_completion_attached_value_for_option_without_dash_prefix(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -702,6 +1283,7 @@ TEST test_completion_attached_value_for_option_without_dash_prefix(void)
             .children_count = sizeof(nested_args) / sizeof(nested_args[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -709,30 +1291,28 @@ TEST test_completion_attached_value_for_option_without_dash_prefix(void)
             .children_count = sizeof(extension_args) / sizeof(extension_args[0])
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_OK, rc);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "mode=y", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "mode=yaml"));
     ASSERT(!test_completion_file_contains(file, "mode=json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_positional_callback_and_options_for_dash_prefix(void)
 {
@@ -740,8 +1320,14 @@ TEST test_completion_positional_callback_and_options_for_dash_prefix(void)
     static test_completion_set_t completion = {
         values, sizeof(values) / sizeof(values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "--d"
+    };
+
     char *mode = NULL;
     bool verbose = false;
+
     const aparse_argument_t positional_args[] = {
         {
             .kind = APARSE_ARGUMENT_POSITIONAL,
@@ -753,6 +1339,7 @@ TEST test_completion_positional_callback_and_options_for_dash_prefix(void)
             .completion_fn = test_completion_emit_set
         }
     };
+
     const aparse_argument_t extension_args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -760,6 +1347,7 @@ TEST test_completion_positional_callback_and_options_for_dash_prefix(void)
             .children_count = sizeof(positional_args) / sizeof(positional_args[0])
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_EXTENSION,
@@ -775,31 +1363,28 @@ TEST test_completion_positional_callback_and_options_for_dash_prefix(void)
             .size = sizeof(verbose)
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_POSITIONAL, result.user_error);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "--d", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "--debug"));
     ASSERT(test_completion_file_contains(file, "--debug-option"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
 
 TEST test_completion_pending_value_still_suggests_options(void)
 {
@@ -807,8 +1392,14 @@ TEST test_completion_pending_value_still_suggests_options(void)
     static test_completion_set_t completion = {
         values, sizeof(values) / sizeof(values[0])
     };
+
+    static const char *const words[] = {
+        "test-app", "--format", "--v"
+    };
+
     char *format = NULL;
     bool verbose = false;
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_OPTION,
@@ -828,40 +1419,42 @@ TEST test_completion_pending_value_still_suggests_options(void)
             .size = sizeof(verbose)
         }
     };
-    char *argv[] = {(char *)"test-app", (char *)"--format"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            2, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_VALUE, result.user_error);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "--v", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
 
     ASSERT(test_completion_file_contains(file, "--verbose"));
     ASSERT(!test_completion_file_contains(file, "--json"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
 
+
 TEST test_completion_subcommands_do_not_depend_on_prefix_spelling(void)
 {
+    static const char *const words[] = {
+        "test-app", "-b"
+    };
+
     const aparse_argument_t commands[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSER,
             .longopt = "-build"
         }
     };
+
     const aparse_argument_t args[] = {
         {
             .kind = APARSE_ARGUMENT_SUBPARSERS,
@@ -869,30 +1462,31 @@ TEST test_completion_subcommands_do_not_depend_on_prefix_spelling(void)
             .children_count = sizeof(commands) / sizeof(commands[0])
         }
     };
-    char *argv[] = {(char *)"test-app"};
-    aparse_result_t result = {0};
-    aparse_error_t rc = APARSE_ERR_OK;
+
     FILE *file = NULL;
-
-    rc = aparse_parse_from_argv(
-            1, argv, args, sizeof(args) / sizeof(args[0]),
-            &aparse_default_config, &result);
-
-    ASSERT_EQ(APARSE_ERR_USER, rc);
-    ASSERT_EQ(APARSE_UERR_MISSING_POSITIONAL, result.user_error);
 
     file = tmpfile();
     ASSERT(file != NULL);
 
-    aparse__print_completion_to_file(
-            file, &result, "-b", &aparse_default_config);
+    ASSERT(test_completion_print(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0]),
+            1));
 
     ASSERT(test_completion_file_contains(file, "-build"));
 
     fclose(file);
-    aparse_destroy_result(&result, &aparse_default_config);
+
     PASS();
 }
+
+
+/*
+ * Completion test suite.
+ */
 
 SUITE(test_completion_suite)
 {
@@ -904,6 +1498,10 @@ SUITE(test_completion_suite)
     RUN_TEST(test_completion_callback_from_extension);
     RUN_TEST(test_completion_supports_nested_extensions);
     RUN_TEST(test_completion_positional_callback_from_extension);
+    RUN_TEST(test_completion_drops_child_frame_after_parent_resumes);
+    RUN_TEST(test_completion_completes_current_positional_in_deepest_frame);
+    RUN_TEST(test_completion_uses_deepest_frame_before_parent_for_current_word);
+    RUN_TEST(test_completion_keeps_child_frame_when_input_ends_in_child);
     RUN_TEST(test_completion_subcommands_are_discovered_from_scope);
     RUN_TEST(test_completion_recommends_subcommands_for_builtin_request);
     RUN_TEST(test_completion_attached_callback_from_extension);

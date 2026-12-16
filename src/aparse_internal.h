@@ -141,8 +141,8 @@ APARSE__PRINTF(3, 4) void aparse__log(
 #define APARSE__ERROR_LABEL APARSE__COLORIZE(APARSE__COLOR_BOLD_RED, "error")
 
 #ifdef APARSE_DEBUG_LOGGING
-#   define APARSE__DEBUG(source, ...) \
-        aparse__log(source, APARSE__DEBUG_LABEL, __VA_ARGS__)
+#   define APARSE__DEBUG(...) \
+        aparse__log("aparse", APARSE__DEBUG_LABEL, __VA_ARGS__)
 #else
 #   define APARSE__DEBUG(...)
 #endif

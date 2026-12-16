@@ -25,6 +25,7 @@
 #include "aparse_internal.h"
 
 #include <stdarg.h>
+#include <string.h>
 #include <stdio.h>
 
 /* ========================================================================= */

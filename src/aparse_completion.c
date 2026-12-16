@@ -129,7 +129,7 @@ static void aparse__print_bash_completion_script(
     fputs("            \"$COMP_POINT\" \\\n", stdout);
     fputs("            \"$COMP_LINE\" \\\n", stdout);
     fputs("            \"$COMP_WORDBREAKS\" \\\n", stdout);
-    fputs("            \"${COMP_WORDS[@]}\" 2>/dev/null\n", stdout);
+    fputs("            \"${COMP_WORDS[@]}\"\n", stdout);
     fputs("    )\n", stdout);
     fputs("\n", stdout);
     fputs("    return 0\n", stdout);
@@ -351,6 +351,37 @@ static bool aparse__completion_invoke(
             &context);
 }
 
+/*
+ * Emit option spellings from an argument array, including nested extensions.
+ * Extensions are transparent to parsing, so completion must search them too.
+ */
+static bool aparse__completion_emit_arguments(
+        aparse__completion_emit_context_t *context,
+        const aparse_argument_t *args,
+        size_t args_count)
+{
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+
+        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        {
+            if(!aparse__completion_emit_arguments(
+                        context, arg->children, arg->children_count))
+                return false;
+
+            continue;
+        }
+
+        if(!aparse__completion_emit_candidate(context, arg->shortopt) ||
+           !aparse__completion_emit_candidate(context, arg->longopt))
+            return false;
+    }
+
+    return true;
+}
+
+
 /* ========================================================================= */
 /* MARK: Argument lookup                                                    */
 /* ========================================================================= */
@@ -511,15 +542,25 @@ void aparse_print_completion(
     bool success = true;
 
     if(!result)
+    {
         return;
+    }
 
     if(!config)
+    {
         config = &aparse_default_config;
+    }
 
     completion = &result->completion;
 
     if(completion->current_word >= completion->words.size)
+    {
+        APARSE__DEBUG(
+                "completion ignored: current word index %zu is outside %zu words",
+                completion->current_word,
+                completion->words.size);
         return;
+    }
 
     current_word = aparse_array_get(
             &completion->words,
@@ -527,7 +568,15 @@ void aparse_print_completion(
             completion->current_word);
 
     if(!current_word)
+    {
         return;
+    }
+
+    APARSE__DEBUG(
+            "completing word %zu '%s' (%zu words)",
+            completion->current_word,
+            current_word,
+            completion->words.size);
 
     emit_context.file = stdout;
     emit_context.prefix = current_word;
@@ -535,10 +584,11 @@ void aparse_print_completion(
     emit_context.config = config;
 
     /*
-     * Reuse the normal parser in dry-run mode to reconstruct the active
-     * parser frames and identify the argument currently being completed.
+     * Reconstruct active parser frames in dry-run mode. Parse only words before
+     * the completion target: the current word is a prefix, not an argument
+     * already entered. Including it can incorrectly unwind from a child scope.
      */
-    persistent.argc = completion->words.size;
+    persistent.argc = completion->current_word;
     persistent.argv = completion->words.data;
     persistent.config = config;
     persistent.parse_mode = APARSE__PARSE_MODE_DRY_RUN;
@@ -551,6 +601,12 @@ void aparse_print_completion(
             &persistent,
             &completion_result);
 
+    APARSE__DEBUG(
+            "completion context: %s, user_error=%d, active_frames=%zu",
+            aparse_strerror(completion_rc),
+            (int)completion_result.user_error,
+            completion_result.stack_frame_count);
+
     if(completion_rc != APARSE_ERR_OK &&
             completion_rc != APARSE_ERR_USER)
     {
@@ -558,6 +614,7 @@ void aparse_print_completion(
                 "aparse",
                 "failed to parse completion context: %s",
                 aparse_strerror(completion_rc));
+
         goto cleanup;
     }
 
@@ -570,6 +627,7 @@ void aparse_print_completion(
     if(equal)
     {
         option_length = (size_t)(equal - current_word);
+
         if(aparse__completion_find_builtin(
                     config,
                     current_word,
@@ -585,9 +643,11 @@ void aparse_print_completion(
                         completion_shells,
                         sizeof(completion_shells) /
                             sizeof(completion_shells[0])))
+            {
                 APARSE__ERROR(
                         "aparse",
                         "failed to write completion values");
+            }
 
             goto cleanup;
         }
@@ -606,10 +666,13 @@ void aparse_print_completion(
                         option_length + 1,
                         &seen,
                         config))
+            {
                 APARSE__ERROR("aparse", "completion callback failed");
+            }
 
             goto cleanup;
         }
+
     }
 
     value_pending = aparse__completion_value_is_pending(
@@ -630,9 +693,11 @@ void aparse_print_completion(
                         completion_shells,
                         sizeof(completion_shells) /
                             sizeof(completion_shells[0])))
+            {
                 APARSE__ERROR(
                         "aparse",
                         "failed to write completion values");
+            }
         }
 
         goto cleanup;
@@ -647,15 +712,46 @@ void aparse_print_completion(
     {
         value_arg = completion_result.arg;
 
-        if(value_arg && value_arg->completion_fn &&
-           !aparse__completion_invoke(
-                    value_arg,
-                    current_word,
-                    NULL,
-                    0,
-                    &seen,
-                    config))
-            APARSE__ERROR("aparse", "completion callback failed");
+        /*
+         * Required positional arguments are recorded in missing_args rather
+         * than result->arg. Use the first missing positional as the current
+         * completion target when no option/value error supplied an argument.
+         */
+        if(!value_arg &&
+           completion_result.user_error == APARSE_UERR_MISSING_POSITIONAL)
+        {
+            for(size_t i = 0; i < completion_result.missing_args.size; i++)
+            {
+                const aparse_argument_t *missing_arg =
+                    aparse_array_get(
+                            &completion_result.missing_args,
+                            const aparse_argument_t *,
+                            i);
+
+                if(missing_arg &&
+                   missing_arg->kind == APARSE_ARGUMENT_POSITIONAL)
+                {
+                    value_arg = missing_arg;
+                    break;
+                }
+            }
+        }
+
+        if(value_arg && value_arg->completion_fn)
+        {
+            APARSE__DEBUG("invoking value completion callback for '%s'", current_word);
+
+            if(!aparse__completion_invoke(
+                        value_arg,
+                        current_word,
+                        NULL,
+                        0,
+                        &seen,
+                        config))
+            {
+                APARSE__ERROR("aparse", "completion callback failed");
+            }
+        }
     }
 
     /* Built-in action options are available alongside user-defined options. */
@@ -673,6 +769,7 @@ void aparse_print_completion(
             APARSE__ERROR(
                     "aparse",
                     "failed to write completion candidate");
+
             goto cleanup;
         }
     }
@@ -681,29 +778,21 @@ void aparse_print_completion(
             completion_result.stack_frame_count,
             APARSE_MAX_DEPTH);
 
+    APARSE__DEBUG(
+            "emitting options from %zu active frame(s), deepest first",
+            frame_count);
+
     /*
-     * Every active frame contributes its options. Inner frames are visited
-     * first, matching the option lookup precedence above.
+     * Emit the innermost scope first, then walk toward the root. Extension
+     * arguments are expanded recursively because they are transparent scopes.
      */
     for(size_t i = frame_count; success && i > 0; i--)
     {
         frame = &completion_result.stack[i - 1];
-
-        for(size_t j = 0; j < frame->args_count; j++)
-        {
-            const aparse_argument_t *arg = &frame->args[j];
-
-            if(!aparse__completion_emit_candidate(
-                        &emit_context,
-                        arg->shortopt) ||
-               !aparse__completion_emit_candidate(
-                        &emit_context,
-                        arg->longopt))
-            {
-                success = false;
-                break;
-            }
-        }
+        success = aparse__completion_emit_arguments(
+                &emit_context,
+                frame->args,
+                frame->args_count);
     }
 
     if(!success)
@@ -711,6 +800,7 @@ void aparse_print_completion(
         APARSE__ERROR(
                 "aparse",
                 "failed to write completion candidate");
+
         goto cleanup;
     }
 
@@ -720,8 +810,12 @@ void aparse_print_completion(
      */
     {
         const aparse_argument_t *subparsers = NULL;
+
         if(completion_result.user_error == APARSE_UERR_UNKNOWN_COMMAND)
+        {
             subparsers = completion_result.arg;
+
+        }
         else if(completion_result.missing_args.size > 0)
         {
             subparsers = aparse_array_get(
@@ -735,8 +829,11 @@ void aparse_print_completion(
             for(size_t i = 0; i < subparsers->children_count; i++)
             {
                 subparser = &subparsers->children[i];
+
                 if(subparser->kind != APARSE_ARGUMENT_SUBPARSER)
+                {
                     continue;
+                }
 
                 if(!aparse__completion_emit_candidate(
                             &emit_context,
@@ -754,6 +851,7 @@ void aparse_print_completion(
 cleanup:
     aparse_destroy_array(&seen, config);
     aparse_destroy_result(&completion_result, config);
+
 }
 
 void aparse__destroy_completion(

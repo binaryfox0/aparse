@@ -801,48 +801,72 @@ static void aparse__process_completion_request(
     
 
     completion_args = aparse__args_deep_copy(
-                completion_args_template,
-                APARSE__ARRSZ(completion_args_template),
-                &completion_config);
+            completion_args_template,
+            APARSE__ARRSZ(completion_args_template),
+            &completion_config);
+    if(!completion_args)
+    {
+        APARSE__ERROR("aparse", "failed to allocate completion arguments");
+        return;
+    }
 
-
-    assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
-                    completion_args, 
-                    APARSE__ARRSZ(completion_args_template),
-                    "COMP_CWORD")));
+    /*
+     * Bind the copied template at runtime. These assignments must not live in
+     * assert expressions because assert() removes them in NDEBUG builds.
+     */
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            "COMP_CWORD");
+    if(!ptr)
+        goto invalid_template;
     ptr->out_val = &result->completion.current_word;
     ptr->size = sizeof(result->completion.current_word);
-    assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
-                    completion_args, 
-                    APARSE__ARRSZ(completion_args_template),
-                    "COMP_POINT")));
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            "COMP_POINT");
+    if(!ptr)
+        goto invalid_template;
     ptr->out_val = &result->completion.current_position;
     ptr->size = sizeof(result->completion.current_position);
-    assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
-                    completion_args, 
-                    APARSE__ARRSZ(completion_args_template),
-                    "COMP_LINE")));
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            "COMP_LINE");
+    if(!ptr)
+        goto invalid_template;
     ptr->out_val = &result->completion.command_line;
     ptr->size = APARSE_STRING_UNBOUNDED;
-    assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
-                    completion_args, 
-                    APARSE__ARRSZ(completion_args_template),
-                    "COMP_WORDBREAKS")));
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            "COMP_WORDBREAKS");
+    if(!ptr)
+        goto invalid_template;
     ptr->out_val = &result->completion.word_breaks;
     ptr->size = APARSE_STRING_UNBOUNDED;
-    assert((ptr = (void*)(uintptr_t)aparse__arg_find_by_name(
-                    completion_args, 
-                    APARSE__ARRSZ(completion_args_template),
-                    "COMP_WORDS")));
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            "COMP_WORDS");
+    if(!ptr)
+        goto invalid_template;
     ptr->out_val = &result->completion.words;
     ptr->size = APARSE_STRING_UNBOUNDED;
 
-
     completion_config.start_idx = (int)persistent->current_idx;
     parse_rc = aparse_parse_from_argv(
-            (int)persistent->argc, persistent->argv, 
-            completion_args, APARSE__ARRSZ(completion_args_template), 
-            &completion_config, &completion_result);
+            (int)persistent->argc,
+            persistent->argv,
+            completion_args,
+            APARSE__ARRSZ(completion_args_template),
+            &completion_config,
+            &completion_result);
 
     if(parse_rc != APARSE_ERR_OK)
     {
@@ -857,14 +881,18 @@ static void aparse__process_completion_request(
         *result = completion_result;
         memset(&completion_result, 0, sizeof(completion_result));
     }
-    
+
+    goto cleanup;
+
+invalid_template:
+    APARSE__ERROR("aparse", "completion argument template is incomplete");
+
+cleanup:
     aparse__args_deep_free(
-            &completion_args, 
-            APARSE__ARRSZ(completion_args_template), 
+            &completion_args,
+            APARSE__ARRSZ(completion_args_template),
             &completion_config);
     aparse_destroy_result(&completion_result, &completion_config);
-    // aparse_print_error(&completion_result, &completion_config);
-    // aparse_destroy_result(&completion_result, &completion_config);
 }
 
 aparse_error_t aparse__parse_recursive(
@@ -898,9 +926,25 @@ aparse_error_t aparse__parse_recursive(
 
     while(persistent->current_idx < persistent->argc)
     {
-        const char *carg = persistent->argv[persistent->current_idx++];
+        const char *carg = NULL;
         aparse__matched_argument_t matched_arg = {0};
         const aparse_argument_t *arg = NULL;
+
+        /*
+         * A child scope may return successfully with an unconsumed token.
+         * Once this scope resumes parsing, the child is no longer active.
+         * Keep its frame only when parsing actually ends inside that child.
+         */
+        if(result->stack_frame_count > persistent->depth)
+        {
+            APARSE__DEBUG(
+                    "discarding inactive parser frames: %zu -> %zu",
+                    result->stack_frame_count,
+                    persistent->depth);
+            result->stack_frame_count = persistent->depth;
+        }
+
+        carg = persistent->argv[persistent->current_idx++];
 
         if(!carg)
             continue;
@@ -912,6 +956,10 @@ aparse_error_t aparse__parse_recursive(
             if(persistent->depth > 1)
             {
                 /* Let the parent scope have a go at this argument. */
+                APARSE__DEBUG(
+                        "argument '%s' not handled at depth %zu; retrying in parent",
+                        carg,
+                        persistent->depth);
                 persistent->current_idx--;
                 break;
             }
@@ -931,7 +979,7 @@ aparse_error_t aparse__parse_recursive(
             result->user_error = APARSE_UERR_BUILTIN_ACTION;
             result->builtin_action =
                 (aparse_builtin_action_kind_t)(uintptr_t)arg;
-
+            
             if(result->builtin_action ==
                     APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
             {
@@ -1081,12 +1129,17 @@ aparse_error_t aparse__parse_recursive(
                 break;
         }
 
-        /* only stack frame at error site could be captured  */
-        if(rc != APARSE_ERR_OK && result->stack_frame_count == 0)
+        if(rc != APARSE_ERR_OK)
         {
-            memcpy(result->stack, persistent->stack,
-                    sizeof(result->stack[0]) * persistent->depth);
-            result->stack_frame_count = persistent->depth;
+            /* Preserve the first failure; later tokens must not overwrite it. */
+            if(result->stack_frame_count == 0)
+            {
+                memcpy(result->stack, persistent->stack,
+                        sizeof(result->stack[0]) * persistent->depth);
+                result->stack_frame_count = persistent->depth;
+            }
+
+            break;
         }
     }
 
@@ -1103,8 +1156,8 @@ aparse_error_t aparse__parse_recursive(
     if(rc == APARSE_ERR_OK)
         aparse__scope_finalize(args, args_count, &scope);
 
-    persistent->depth--;
     aparse__scope_destroy(&scope, persistent->config);
+    persistent->depth--;
     return rc;
 }
 
