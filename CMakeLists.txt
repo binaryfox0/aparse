@@ -6,6 +6,7 @@ include(CTest)
 
 option(APARSE_NO_ANSI_ESCAPE "Disable ANSI escape sequences in aparse's output" OFF)
 option(APARSE_BUILD_WITH_ASAN "Build aparse with AddressSanitizer" OFF)
+option(APARSE_DEBUG_LOGGING "Enable aparse debug logging" OFF)
 option(APARSE_BUILD_EXAMPLES "Build aparse's examples" OFF)
 option(APARSE_BUILD_TESTS "Build aparse's tests" OFF)
 # option(APARSE_LOG_STDOUT "Write aparse log messages to stdout" OFF)
@@ -80,7 +81,8 @@ add_library(aparse STATIC
 
 target_include_directories(aparse PUBLIC include)
 target_compile_definitions(aparse PRIVATE
-    $<$<BOOL:${APARSE_NO_ANSI_ESCAPE}>:APARSE_NO_ANSI_ESCAPE>)
+    $<$<BOOL:${APARSE_NO_ANSI_ESCAPE}>:APARSE_NO_ANSI_ESCAPE>
+    $<$<BOOL:${APARSE_DEBUG_LOGGING}>:APARSE_DEBUG_LOGGING>)
 if(UNIX AND NOT APPLE)
     target_compile_definitions(aparse PRIVATE
         _POSIX_C_SOURCE=200809L)

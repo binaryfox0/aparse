@@ -493,7 +493,6 @@ void aparse_print_completion(
 
     const aparse_completion_t *completion = NULL;
     const aparse_argument_t *value_arg = NULL;
-    const aparse_argument_t *missing_arg = NULL;
     const aparse_argument_t *subparser = NULL;
     const aparse_builtin_action_t *action = NULL;
     const aparse_stack_frame_t *frame = NULL;
@@ -553,7 +552,7 @@ void aparse_print_completion(
             &completion_result);
 
     if(completion_rc != APARSE_ERR_OK &&
-       completion_rc != APARSE_ERR_USER)
+            completion_rc != APARSE_ERR_USER)
     {
         APARSE__ERROR(
                 "aparse",
@@ -571,7 +570,6 @@ void aparse_print_completion(
     if(equal)
     {
         option_length = (size_t)(equal - current_word);
-
         if(aparse__completion_find_builtin(
                     config,
                     current_word,
@@ -679,9 +677,9 @@ void aparse_print_completion(
         }
     }
 
-    frame_count = completion_result.stack_frame_count;
-    if(frame_count > APARSE_MAX_DEPTH)
-        frame_count = APARSE_MAX_DEPTH;
+    frame_count = APARSE__MIN(
+            completion_result.stack_frame_count,
+            APARSE_MAX_DEPTH);
 
     /*
      * Every active frame contributes its options. Inner frames are visited
@@ -720,20 +718,23 @@ void aparse_print_completion(
      * A missing SUBPARSERS argument identifies the command selector. Its
      * children are subcommands rather than ordinary option definitions.
      */
-    if(completion_result.missing_args.size > 0)
     {
-        missing_arg = aparse_array_get(
-                &completion_result.missing_args,
-                const aparse_argument_t *,
-                0);
-
-        if(missing_arg &&
-           missing_arg->kind == APARSE_ARGUMENT_SUBPARSERS)
+        const aparse_argument_t *subparsers = NULL;
+        if(completion_result.user_error == APARSE_UERR_UNKNOWN_COMMAND)
+            subparsers = completion_result.arg;
+        else if(completion_result.missing_args.size > 0)
         {
-            for(size_t i = 0; i < missing_arg->children_count; i++)
-            {
-                subparser = &missing_arg->children[i];
+            subparsers = aparse_array_get(
+                    &completion_result.missing_args,
+                    const aparse_argument_t *,
+                    0);
+        }
 
+        if(subparsers && subparsers->kind == APARSE_ARGUMENT_SUBPARSERS)
+        {
+            for(size_t i = 0; i < subparsers->children_count; i++)
+            {
+                subparser = &subparsers->children[i];
                 if(subparser->kind != APARSE_ARGUMENT_SUBPARSER)
                     continue;
 

@@ -260,6 +260,7 @@ TEST test_completion_uses_argument_definitions_and_extensions(void)
     file = tmpfile();
     ASSERT(file != NULL);
 
+    
     aparse__print_completion_to_file(
             file, &result, "--", &aparse_default_config);
 

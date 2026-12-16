@@ -1081,12 +1081,16 @@ aparse_error_t aparse__parse_recursive(
                 break;
         }
 
-        if(rc != APARSE_ERR_OK)
-            break;
+        /* only stack frame at error site could be captured  */
+        if(rc != APARSE_ERR_OK && result->stack_frame_count == 0)
+        {
+            memcpy(result->stack, persistent->stack,
+                    sizeof(result->stack[0]) * persistent->depth);
+            result->stack_frame_count = persistent->depth;
+        }
     }
 
-    if(result->user_error != APARSE_UERR_BUILTIN_ACTION &&
-       rc == APARSE_ERR_OK)
+    if(rc == APARSE_ERR_OK)
     {
         rc = aparse__check_required(
                 args,
@@ -1098,14 +1102,6 @@ aparse_error_t aparse__parse_recursive(
         
     if(rc == APARSE_ERR_OK)
         aparse__scope_finalize(args, args_count, &scope);
-
-    /* only one stack frame could be captured */
-    if(rc != APARSE_ERR_OK && result->stack_frame_count == 0)
-    {
-        memcpy(result->stack, persistent->stack,
-                sizeof(result->stack[0]) * persistent->depth);
-        result->stack_frame_count = persistent->depth;
-    }
 
     persistent->depth--;
     aparse__scope_destroy(&scope, persistent->config);
