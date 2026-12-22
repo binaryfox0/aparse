@@ -112,7 +112,7 @@ static aparse__matched_argument_t aparse__match_arg_impl(
         const aparse_argument_t *arg = &args[i];
         size_t arg_idx = 0;
 
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(arg))
         {
             matched = aparse__match_arg_impl(
                     scope, arg->children, arg->children_count,
@@ -552,7 +552,7 @@ static aparse_error_t aparse__check_required_impl(
         size_t state_idx = 0;
         size_t minimum = 0;
 
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(arg))
         {
             rc = aparse__check_required_impl(
                     arg->children, arg->children_count,

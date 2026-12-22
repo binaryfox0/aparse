@@ -66,7 +66,9 @@ static bool option_status_matches(
             values.size == expected_size;
     else if(matches && status == APARSE_ERR_USER)
         matches = result.user_error == expected_user_error &&
-            result.arg == &args[0];
+            (result.user_error == APARSE_UERR_UNEXPECTED_ARGUMENT ?
+                result.unexpected_args[0] == argv[2] : /* only if the option with nargs need 0 arg */
+                result.arg == &args[0]);
 
     aparse_destroy_array(&values, &aparse_default_config);
     aparse_destroy_result(&result, &aparse_default_config);
@@ -313,7 +315,7 @@ TEST test_multi_nargs_zero_counts_and_validation(void)
     ASSERT(option_status_matches(
             APARSE_NARGS(APARSE_NARGS_MAXIMUM, 0), NULL,
             APARSE_ACTION_APPEND, one_value, ARRAY_COUNT(one_value),
-            APARSE_ERR_INVALID_SPEC, APARSE_UERR_OK, 0));
+            APARSE_ERR_USER, APARSE_UERR_UNEXPECTED_ARGUMENT, 0));
     ASSERT(option_status_matches(
             invalid_mode, NULL, APARSE_ACTION_APPEND,
             one_value, ARRAY_COUNT(one_value), APARSE_ERR_INVALID_SPEC,

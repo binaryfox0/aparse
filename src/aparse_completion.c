@@ -363,8 +363,7 @@ static bool aparse__completion_emit_arguments(
     for(size_t i = 0; i < args_count; i++)
     {
         const aparse_argument_t *arg = &args[i];
-
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(arg))
         {
             if(!aparse__completion_emit_arguments(
                         context, arg->children, arg->children_count))
@@ -402,8 +401,7 @@ static const aparse_argument_t *aparse__completion_find_option_impl(
     for(size_t i = 0; i < args_count; i++)
     {
         arg = &args[i];
-
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(arg))
         {
             found = aparse__completion_find_option_impl(
                     arg->children,

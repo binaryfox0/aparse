@@ -523,7 +523,8 @@ int main(int argc, char **argv)
         APARSE_EZ_SUBPARSER("service", "Manage system services", service_args)
     };
 
-    const aparse_argument_t args[] = {
+    const aparse_argument_t root_options[] = 
+    {
         APARSE_EZ_COUNT_UINT("-v", "--verbose", &verbosity,
                 "Increase verbosity"),
         APARSE_EZ_FLAG("-q", "--quiet", &quiet,
@@ -550,13 +551,14 @@ int main(int argc, char **argv)
             .completion_fn = complete_string_choice,
             .help = "Color output policy"
         },
-        /* argparse add_argument_group("Root options"): named help groups
-         * are not currently represented by aparse_argument_t.
-         */
         APARSE_EZ_FLAG(NULL, "--debug", &debug,
                 "Enable debug mode"),
         APARSE_EZ_FLAG(NULL, "--release", &release,
-                "Enable release mode"),
+                "Enable release mode")
+    };
+
+    const aparse_argument_t args[] = {
+        APARSE_EZ_GROUP(root_options, "Root options"),
         /* required=True subparsers are represented by the command
          * container / missing-command validation in the parser. */
         APARSE_EZ_SUBPARSERS("COMMAND", commands)

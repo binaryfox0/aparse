@@ -51,6 +51,11 @@ static APARSE__INLINE bool aparse__arg_is_array(const aparse_argument_t *arg)
             APARSE_NARGS_MODE(arg->nargs) != APARSE_NARGS_NONE;
 }
 
+static APARSE__INLINE bool aparse__arg_is_extension(const aparse_argument_t *arg)
+{
+    return arg && (arg->kind == APARSE_ARGUMENT_EXTENSION ||
+            arg->kind == APARSE_ARGUMENT_GROUP);
+}
 
 aparse_argument_t *aparse__args_deep_copy(
         const aparse_argument_t *args,

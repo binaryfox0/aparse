@@ -1085,11 +1085,10 @@ static void aparse__print_help_text(
 /* ========================================================================= */
 
 /*
- * Calculate the widest label in a scope.
+ * Calculate the widest argument label in a scope.
  *
- * EXTENSION entries do not introduce another indentation level. SUBPARSERS
- * entries expose their command names one level deeper, but their command
- * argument definitions are not included in this scope's label calculation.
+ * EXTENSION and GROUP entries are transparent for label-width calculation.
+ * Subparser command names are included one level deeper.
  */
 static int aparse__help_label_max_width(
         const aparse_argument_t *args,
@@ -1107,7 +1106,7 @@ static int aparse__help_label_max_width(
     {
         const aparse_argument_t *arg = &args[i];
 
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(arg))
         {
             int child_width = 0;
 
@@ -1150,6 +1149,11 @@ static int aparse__help_label_max_width(
     return width;
 }
 
+/*
+ * Calculate the shared help label width.
+ *
+ * Builtin actions and user-defined arguments use the same alignment.
+ */
 static int aparse__help_label_width(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -1186,9 +1190,54 @@ static int aparse__help_label_width(
 }
 
 /* ========================================================================= */
+/* MARK: Help group detection                                                */
+/* ========================================================================= */
+
+/*
+ * Check whether a group contains at least one printable argument.
+ *
+ * EXTENSION and GROUP entries are transparent containers here. In
+ * particular, nested named groups do not introduce additional headings.
+ */
+static bool aparse__help_group_has_arguments(
+        const aparse_argument_t *args,
+        const size_t args_count)
+{
+    if(!args)
+        return false;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+
+        if(aparse__arg_is_extension(arg))
+        {
+            if(aparse__help_group_has_arguments(
+                        arg->children,
+                        arg->children_count))
+                return true;
+
+            continue;
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+/* ========================================================================= */
 /* MARK: Positional and subparser help                                       */
 /* ========================================================================= */
 
+/*
+ * Print positional arguments recursively.
+ *
+ * EXTENSION entries and unnamed GROUP entries are transparent.
+ * Named GROUP entries are handled separately by aparse__print_groups().
+ *
+ * SUBPARSERS entries expose their command names as positional entries.
+ */
 static void aparse__print_help_positionals_impl(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -1208,8 +1257,15 @@ static void aparse__print_help_positionals_impl(
         const aparse_argument_t *arg = &args[i];
         int label_len = 0;
 
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        /*
+         * Traverse extensions and unnamed groups transparently.
+         * Named groups belong to the separate group section.
+         */
+        if(aparse__arg_is_extension(arg))
         {
+            if(arg->kind == APARSE_ARGUMENT_GROUP && arg->group_name)
+                continue;
+
             aparse__print_help_positionals_impl(
                     arg->children,
                     arg->children_count,
@@ -1220,6 +1276,7 @@ static void aparse__print_help_positionals_impl(
                     expand_subparsers,
                     printed,
                     config);
+
             continue;
         }
 
@@ -1269,6 +1326,11 @@ static void aparse__print_help_positionals_impl(
     }
 }
 
+/*
+ * Print positional help.
+ *
+ * Optional arguments are excluded because they are displayed separately.
+ */
 static void aparse__print_help_positionals(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -1297,6 +1359,12 @@ static void aparse__print_help_positionals(
 /* MARK: Option help                                                         */
 /* ========================================================================= */
 
+/*
+ * Print optional arguments recursively.
+ *
+ * EXTENSION entries and unnamed GROUP entries are transparent.
+ * Named GROUP entries are handled separately by aparse__print_groups().
+ */
 static void aparse__print_help_options_impl(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -1313,8 +1381,15 @@ static void aparse__print_help_options_impl(
         const aparse_argument_t *arg = &args[i];
         int label_len = 0;
 
-        if(arg->kind == APARSE_ARGUMENT_EXTENSION)
+        /*
+         * Traverse extensions and unnamed groups transparently.
+         * Named groups belong to the separate group section.
+         */
+        if(aparse__arg_is_extension(arg))
         {
+            if(arg->kind == APARSE_ARGUMENT_GROUP && arg->group_name)
+                continue;
+
             aparse__print_help_options_impl(
                     arg->children,
                     arg->children_count,
@@ -1322,6 +1397,7 @@ static void aparse__print_help_options_impl(
                     term_width,
                     printed,
                     config);
+
             continue;
         }
 
@@ -1355,6 +1431,11 @@ static void aparse__print_help_options_impl(
     }
 }
 
+/*
+ * Print builtin actions followed by user-defined options.
+ *
+ * Hidden builtin actions are excluded.
+ */
 static void aparse__print_help_options(
         const aparse_argument_t *args,
         const size_t args_count,
@@ -1375,6 +1456,7 @@ static void aparse__print_help_options(
 
         if(!action->shortopt && !action->longopt)
             continue;
+
         if(action->hidden)
             continue;
 
@@ -1411,12 +1493,197 @@ static void aparse__print_help_options(
             term_width,
             &printed,
             config);
+
+    if(printed)
+        fputc('\n', APARSE__STREAM);
+}
+
+/* ========================================================================= */
+/* MARK: Named group help                                                    */
+/* ========================================================================= */
+
+/*
+ * Print every argument inside a named group.
+ *
+ * Unlike the positional and option printers, this function does not filter
+ * by argument type. All arguments are printed.
+ *
+ * EXTENSION and GROUP entries are transparent. Nested GROUP entries do not
+ * introduce additional headings, even when they have a group_name.
+ *
+ * Subparser command names are also printed one level deeper.
+ */
+static void aparse__print_help_group_arguments(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const int label_width,
+        const int term_width,
+        const int depth,
+        const bool expand_subparsers,
+        const aparse_config_t *config)
+{
+    if(!args || !config)
+        return;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+        int label_len = 0;
+
+        /*
+         * All containers inside a named group are transparent.
+         * Their group_name values are intentionally ignored.
+         */
+        if(aparse__arg_is_extension(arg))
+        {
+            aparse__print_help_group_arguments(
+                    arg->children,
+                    arg->children_count,
+                    label_width,
+                    term_width,
+                    depth,
+                    expand_subparsers,
+                    config);
+
+            continue;
+        }
+
+        label_len = aparse__print_argument_label(
+                APARSE__STREAM,
+                depth,
+                arg,
+                config);
+
+        aparse__print_help_text(
+                APARSE__STREAM,
+                label_len,
+                label_width,
+                arg->help,
+                arg,
+                term_width);
+
+        if(expand_subparsers &&
+           arg->kind == APARSE_ARGUMENT_SUBPARSERS &&
+           arg->children)
+        {
+            aparse__print_help_group_arguments(
+                    arg->children,
+                    arg->children_count,
+                    label_width,
+                    term_width,
+                    depth + 1,
+                    false,
+                    config);
+        }
+    }
+}
+
+/*
+ * Find and print named groups.
+ *
+ * Named groups are printed after the normal positional and options sections.
+ * EXTENSION and unnamed GROUP entries are traversed transparently so named
+ * groups nested inside them can still be found.
+ *
+ * Only groups containing at least one printable argument are displayed.
+ */
+static void aparse__print_groups_impl(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const int label_width,
+        const int term_width,
+        bool *printed,
+        const aparse_config_t *config)
+{
+    if(!args || !printed || !config)
+        return;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        const aparse_argument_t *arg = &args[i];
+
+        if(!aparse__arg_is_extension(arg))
+            continue;
+
+        if(arg->kind == APARSE_ARGUMENT_GROUP && arg->group_name)
+        {
+            if(!aparse__help_group_has_arguments(
+                        arg->children,
+                        arg->children_count))
+                continue;
+
+            /* Separate groups without leaving a trailing blank line. */
+            if(*printed)
+                fputc('\n', APARSE__STREAM);
+
+            aparse__put_colored(
+                    APARSE__STREAM,
+                    APARSE__COLOR_BOLD_BLUE,
+                    arg->group_name);
+
+            fputc(':', APARSE__STREAM);
+            fputc('\n', APARSE__STREAM);
+
+            aparse__print_help_group_arguments(
+                    arg->children,
+                    arg->children_count,
+                    label_width,
+                    term_width,
+                    1,
+                    true,
+                    config);
+
+            *printed = true;
+            continue;
+        }
+
+        aparse__print_groups_impl(
+                arg->children,
+                arg->children_count,
+                label_width,
+                term_width,
+                printed,
+                config);
+    }
+}
+
+/*
+ * Print all named groups.
+ */
+static void aparse__print_groups(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const int label_width,
+        const int term_width,
+        const aparse_config_t *config)
+{
+    bool printed = false;
+
+    aparse__print_groups_impl(
+            args,
+            args_count,
+            label_width,
+            term_width,
+            &printed,
+            config);
 }
 
 /* ========================================================================= */
 /* MARK: Public help output                                                  */
 /* ========================================================================= */
 
+/*
+ * Print the complete help text for a parsed argument scope.
+ *
+ * Output order:
+ *
+ *   1. Positional arguments
+ *   2. Builtin and user-defined options
+ *   3. Named groups
+ *
+ * Named groups are handled independently so their headings are never
+ * duplicated between the positional and options sections.
+ */
 void aparse_print_help(
         const aparse_result_t *result,
         const aparse_config_t *config)
@@ -1427,7 +1694,6 @@ void aparse_print_help(
     if(!result || !result->arg)
         return;
 
-    /* Keep help output usable when callers omit the configuration. */
     if(!config)
         config = &aparse_default_config;
 
@@ -1446,6 +1712,13 @@ void aparse_print_help(
             config);
 
     aparse__print_help_options(
+            result->arg,
+            result->arg_count,
+            label_width,
+            term_width,
+            config);
+
+    aparse__print_groups(
             result->arg,
             result->arg_count,
             label_width,

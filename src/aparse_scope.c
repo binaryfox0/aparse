@@ -112,7 +112,7 @@ static void aparse__scope_finalize_impl(
 {
     for(size_t i = 0; i < args_count; i++)
     {
-        if(args[i].kind == APARSE_ARGUMENT_EXTENSION)
+        if(aparse__arg_is_extension(&args[i]))
         {
             aparse__scope_finalize_impl(
                     args[i].children,

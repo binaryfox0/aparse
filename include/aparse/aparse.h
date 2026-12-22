@@ -158,7 +158,9 @@ typedef enum
     APARSE_ARGUMENT_OPTION,
     APARSE_ARGUMENT_SUBPARSER,
     APARSE_ARGUMENT_SUBPARSERS,
-    APARSE_ARGUMENT_EXTENSION
+    APARSE_ARGUMENT_EXTENSION,
+    APARSE_ARGUMENT_HELP,
+    APARSE_ARGUMENT_GROUP
 } aparse_argument_kind_t;
 
 /* Destination update action. STORE writes a value (or replaces the value for
@@ -302,6 +304,8 @@ struct aparse_argument
 
     const struct aparse_argument *children;
     size_t children_count;
+
+    const char *group_name;
 };
 
 
@@ -469,6 +473,22 @@ struct aparse_argument
         .kind = APARSE_ARGUMENT_EXTENSION, \
         .children = (extension_args_), \
         .children_count = sizeof(extension_args_) / sizeof((extension_args_)[0]) \
+    }
+
+#define APARSE_EZ_HELP(shortopt_, longopt_, help_) \
+    { \
+        .kind = APARSE_ARGUMENT_HELP, \
+        .shortopt = (shortopt_) \
+        .longopt = (longopt_) \
+        .help = (help_) \
+    }
+
+#define APARSE_EZ_GROUP(group_args_, group_name_) \
+    { \
+        .kind = APARSE_ARGUMENT_GROUP, \
+        .children = (group_args_), \
+        .children_count = sizeof(group_args_) / sizeof((group_args_)[0]), \
+        .group_name = (group_name_) \
     }
 
 /* =========================================================================

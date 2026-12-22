@@ -249,7 +249,7 @@ bool aparse_dispatch_request(
             aparse_print_usage(result);
             fputc('\n', stderr);
             if(result->stack_frame_count == 1 && description)
-                fprintf(stderr, "%s\n", description);
+                fprintf(stderr, "%s\n\n", description);
             aparse_print_help(result, config);
             break;
 
