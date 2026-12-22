@@ -114,7 +114,7 @@ typedef struct
     aparse_realloc_fn realloc;
     aparse_free_fn free;
     void *userdata;
-} avdec_alloc_t;
+} aparse_alloc_t;
 
 #define aparse_array_get(array, type, idx) (((type*)(array)->data)[(idx)])
 
@@ -478,8 +478,8 @@ struct aparse_argument
 #define APARSE_EZ_HELP(shortopt_, longopt_, help_) \
     { \
         .kind = APARSE_ARGUMENT_HELP, \
-        .shortopt = (shortopt_) \
-        .longopt = (longopt_) \
+        .shortopt = (shortopt_), \
+        .longopt = (longopt_), \
         .help = (help_) \
     }
 
@@ -523,7 +523,7 @@ typedef struct
  * through this config have been released. */
 typedef struct aparse_config
 {
-    avdec_alloc_t alloc;
+    aparse_alloc_t alloc;
     aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
     int space_per_indent;
     int start_idx;

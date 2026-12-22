@@ -22,12 +22,13 @@
  * SOFTWARE.
  */
 
-#include "aparse_internal.h"
-
 #include <assert.h>
 #include <limits.h>
 #include <string.h>
 
+#include "aparse_internal.h"
+#include "aparse_argument.h"
+#include "aparse_output.h"
 #include "aparse_scope.h"
 #include "aparse_array.h"
 #include "aparse_values.h"

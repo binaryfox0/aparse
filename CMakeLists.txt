@@ -72,6 +72,7 @@ add_library(aparse STATIC
     src/aparse_scope.c
     src/aparse_array.c
     src/aparse_output.c
+    src/aparse_help.c
     src/aparse_completion.c
     src/aparse_parse.c
     src/aparse_values.c

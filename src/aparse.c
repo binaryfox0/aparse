@@ -34,7 +34,7 @@ void *aparse__malloc(
         const aparse_config_t *config, 
         const size_t size)
 {
-    const avdec_alloc_t *alloc = &config->alloc;
+    const aparse_alloc_t *alloc = &config->alloc;
     return alloc->malloc ? alloc->malloc(alloc->userdata, size) :
         (alloc->realloc ? alloc->realloc(alloc->userdata, NULL, size) : NULL);
 }
@@ -61,7 +61,7 @@ void *aparse__realloc(
         void *ptr, 
         const size_t size)
 {
-    const avdec_alloc_t *alloc = &config->alloc;
+    const aparse_alloc_t *alloc = &config->alloc;
     return alloc->realloc ? alloc->realloc(alloc->userdata, ptr, size) : NULL;
 }
 
@@ -69,7 +69,7 @@ void aparse__free(
         const aparse_config_t *config, 
         void *ptr)
 {
-    const avdec_alloc_t *alloc = &config->alloc;
+    const aparse_alloc_t *alloc = &config->alloc;
     if(alloc->free)
         alloc->free(alloc->userdata, ptr);
 }

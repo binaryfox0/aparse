@@ -1,5 +1,5 @@
-#ifndef AVDEC_COMPILER_H
-#define AVDEC_COMPILER_H
+#ifndef APARSE_COMPILER_H
+#define APARSE_COMPILER_H
 
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -18,4 +18,4 @@
 #endif
 
 
-#endif /* AVDEC_COMPILER_H */
+#endif /* APARSE_COMPILER_H */

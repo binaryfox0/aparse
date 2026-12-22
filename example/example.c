@@ -557,11 +557,17 @@ int main(int argc, char **argv)
                 "Enable release mode")
     };
 
+    const aparse_argument_t env_vars[] = 
+    {
+        APARSE_EZ_HELP(NULL, "$COLOR", "color output policy (dummy)")
+    };
+
     const aparse_argument_t args[] = {
         APARSE_EZ_GROUP(root_options, "Root options"),
+        APARSE_EZ_GROUP(root_options, "Environment variables"),
         /* required=True subparsers are represented by the command
          * container / missing-command validation in the parser. */
-        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+        APARSE_EZ_SUBPARSERS("COMMAND", commands),
     };
 
     aparse_error_t rc;

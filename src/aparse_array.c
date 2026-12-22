@@ -25,6 +25,7 @@
 #include "aparse_array.h"
 
 #include <string.h>
+#include "aparse_internal.h"
 
 aparse_error_t aparse__array_reserve(
         aparse_array_t *array,

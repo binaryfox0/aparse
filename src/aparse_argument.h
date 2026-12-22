@@ -2,7 +2,7 @@
 #define APARSE_ARGUMENT_H
 
 #include <aparse/aparse.h>
-#include "avdec_compiler.h"
+#include "aparse_compiler.h"
 
 #define APARSE__ARG(x) ((const aparse_argument_t *)(uintptr_t)(x))
 
@@ -28,6 +28,15 @@ static APARSE__INLINE bool aparse__arg_is_positional(
     return arg && !aparse__arg_is_builtin(arg) &&
            (arg->kind == APARSE_ARGUMENT_SUBPARSERS || 
             arg->kind == APARSE_ARGUMENT_POSITIONAL);
+}
+
+/* Flags and options are the only arguments with option spellings. */
+static APARSE__INLINE bool aparse__arg_is_optional(
+        const aparse_argument_t *arg)
+{
+    return arg &&
+        (arg->kind == APARSE_ARGUMENT_FLAG ||
+         arg->kind == APARSE_ARGUMENT_OPTION);
 }
 
 /* Name of a positional/command as shown to the user: metavar wins. */
@@ -56,6 +65,36 @@ static APARSE__INLINE bool aparse__arg_is_extension(const aparse_argument_t *arg
     return arg && (arg->kind == APARSE_ARGUMENT_EXTENSION ||
             arg->kind == APARSE_ARGUMENT_GROUP);
 }
+
+
+static APARSE__INLINE const char *aparse__arg_infer_metavar(
+        const aparse_argument_t *arg)
+{
+    if(!arg)
+        return "UNKNOWN";
+
+    switch(arg->type)
+    {
+        case APARSE_TYPE_STRING:
+            return "STRING";
+
+        case APARSE_TYPE_INT:
+            return "INT";
+
+        case APARSE_TYPE_UINT:
+            return "UINT";
+
+        case APARSE_TYPE_FLOAT:
+            return "FLOAT";
+
+        case APARSE_TYPE_DOUBLE:
+            return "DOUBLE";
+
+        default:
+            return "UNKNOWN";
+    }
+}
+
 
 aparse_argument_t *aparse__args_deep_copy(
         const aparse_argument_t *args,

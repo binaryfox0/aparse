@@ -29,39 +29,6 @@
 #include <stdio.h>
 
 /* ========================================================================= */
-/* MARK: Logging                                                             */
-/* ========================================================================= */
-
-/* Print the "<source>: <type>: " prefix shared by all diagnostics. */
-void aparse__log_prefix(
-        const char *source, 
-        const char *type)
-{
-    fputs(source ? source : "aparse", APARSE__STREAM);
-    fputs(": ", APARSE__STREAM);
-    fputs(type ? type : "", APARSE__STREAM);
-    fputs(": ", APARSE__STREAM);
-}
-
-APARSE__PRINTF(3, 4) void aparse__log(
-        const char *source,
-        const char *type,
-        APARSE__PRINTF_FMT const char *fmt,
-        ...)
-{
-    va_list va;
-
-    if(!fmt)
-        return;
-
-    aparse__log_prefix(source, type);
-    va_start(va, fmt);
-    vfprintf(APARSE__STREAM, fmt, va);
-    va_end(va);
-    fputc('\n', APARSE__STREAM);
-}
-
-/* ========================================================================= */
 /* MARK: Configuration helpers                                              */
 /* ========================================================================= */
 

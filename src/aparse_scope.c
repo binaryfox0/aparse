@@ -26,6 +26,7 @@
 
 #include <string.h>
 #include "aparse_internal.h"
+#include "aparse_argument.h"
 
 aparse_error_t aparse__scope_create(
         const aparse_argument_t *args,
