@@ -1,7 +1,34 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2026 binaryfox0
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
 #include "aparse_argument.h"
 
 #include <assert.h>
+
 #include "aparse_internal.h"
+
+/* Argument tree management */
 
 void aparse__args_deep_free(
         aparse_argument_t **args,
@@ -72,6 +99,8 @@ aparse_argument_t *aparse__args_deep_copy(
     return out;
 }
 
+/* Argument lookup */
+
 const aparse_argument_t *aparse__arg_find_by_name(
         const aparse_argument_t *args,
         size_t args_count,
@@ -86,8 +115,10 @@ const aparse_argument_t *aparse__arg_find_by_name(
         if(aparse__arg_contain_subargs(&args[i]))
         {
             const aparse_argument_t *result = aparse__arg_find_by_name(
-                    args[i].children, args[i].children_count,
+                    args[i].children,
+                    args[i].children_count,
                     name);
+
             if(result)
                 return result;
         }
@@ -100,25 +131,6 @@ const aparse_argument_t *aparse__arg_find_by_name(
     }
 
     return NULL;
-}
-
-size_t aparse__args_count(
-        const aparse_argument_t *args,
-        const size_t args_count)
-{
-    size_t count = 0;
-    for(size_t i = 0; i < args_count; i++)
-    {
-        if(aparse__arg_is_extension(&args[i]))
-        {
-            count += aparse__args_count(
-                    args[i].children, 
-                    args[i].children_count);
-        }
-        else
-            count++;
-    }
-    return count;
 }
 
 const aparse_argument_t *aparse__arg_find_corresponding(
@@ -159,6 +171,49 @@ const aparse_argument_t *aparse__arg_find_corresponding(
 
         if(mapped_arg)
             return mapped_arg;
+    }
+
+    return NULL;
+}
+
+/* Argument tree utilities */
+
+size_t aparse__args_count(
+        const aparse_argument_t *args,
+        const size_t args_count)
+{
+    size_t count = 0;
+
+    for(size_t i = 0; i < args_count; i++)
+    {
+        if(aparse__arg_is_extension(&args[i]))
+        {
+            count += aparse__args_count(
+                    args[i].children,
+                    args[i].children_count);
+        }
+        else
+            count++;
+    }
+
+    return count;
+}
+
+/* Subcommand lookup */
+
+const aparse_argument_t *aparse__arg_find_subcomamnd(
+        const aparse_argument_t *subparsers,
+        const aparse_argument_t *args)
+{
+    if(!subparsers ||
+       subparsers->kind != APARSE_ARGUMENT_SUBPARSERS ||
+       !subparsers->children)
+        return NULL;
+
+    for(size_t i = 0; i < subparsers->children_count; i++)
+    {
+        if(subparsers->children[i].children == args)
+            return &subparsers->children[i];
     }
 
     return NULL;

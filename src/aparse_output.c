@@ -223,104 +223,6 @@ int aparse__get_terminal_width(void)
 }
 
 /* ========================================================================= */
-/* MARK: Argument helpers                                                    */
-/* ========================================================================= */
-
-/* A small integer-valued arg pointer identifies a built-in action. */
-static APARSE__INLINE bool aparse__result_arg_is_builtin(
-        const aparse_result_t *result)
-{
-    uintptr_t value = 0;
-
-    if(!result || !result->arg)
-        return false;
-
-    value = (uintptr_t)result->arg;
-    return value > 0 && value <= (uintptr_t)APARSE_BUILTIN_ACTION_COUNT;
-}
-
-static APARSE__INLINE const char *aparse__result_arg_display_name(
-        const aparse_result_t *result,
-        const aparse_config_t *config)
-{
-    const char *name = NULL;
-
-    if(!result)
-        return "";
-
-    if(aparse__result_arg_is_builtin(result))
-    {
-        const aparse_builtin_action_t *action =
-            &config->builtin_actions[(uintptr_t)result->arg];
-
-        name = action->longopt ? action->longopt :
-            (action->shortopt ? action->shortopt :
-             (action->metavar ? action->metavar : ""));
-    }
-    else
-    {
-        const aparse_argument_t *arg = result->arg;
-
-        name = arg->longopt ? arg->longopt :
-            (arg->shortopt ? arg->shortopt :
-             (arg->metavar ? arg->metavar : ""));
-    }
-
-    return APARSE__NULL_TO_EMPTY(name);
-}
-
-/* Find a child command belonging to the supplied SUBPARSERS scope. */
-static const aparse_argument_t *aparse__find_subcommand_by_scope(
-        const aparse_argument_t *subparsers,
-        const aparse_argument_t *scope_args)
-{
-    if(!subparsers ||
-       subparsers->kind != APARSE_ARGUMENT_SUBPARSERS ||
-       !subparsers->children)
-        return NULL;
-
-    for(size_t i = 0; i < subparsers->children_count; i++)
-    {
-        if(subparsers->children[i].children == scope_args)
-            return &subparsers->children[i];
-    }
-
-    return NULL;
-}
-
-/* ========================================================================= */
-/* MARK: Argument type formatting                                            */
-/* ========================================================================= */
-
-static APARSE__INLINE const char *aparse__arg_type_string(
-        const aparse_argument_t *arg)
-{
-    if(!arg)
-        return "value";
-
-    switch(arg->type)
-    {
-        case APARSE_TYPE_STRING:
-            return "string";
-
-        case APARSE_TYPE_INT:
-            return "integer";
-
-        case APARSE_TYPE_UINT:
-            return "unsigned integer";
-
-        case APARSE_TYPE_FLOAT:
-            return "floating-point number";
-
-        case APARSE_TYPE_DOUBLE:
-            return "double-precision floating-point number";
-
-        default:
-            return "unknown";
-    }
-}
-
-/* ========================================================================= */
 /* MARK: Usage output                                                        */
 /* ========================================================================= */
 
@@ -468,7 +370,7 @@ static int aparse__print_command_path(
                 continue;
             }
 
-            subcmd = aparse__find_subcommand_by_scope(
+            subcmd = aparse__arg_find_subcomamnd(
                     &args[i],
                     result->stack[idx + 1].args);
         }
