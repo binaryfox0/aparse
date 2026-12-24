@@ -1204,25 +1204,25 @@ aparse_error_t aparse_parse_from_argv(
 }
 
 void aparse__parse_win32_cmdline(
-        const char *cmdstart,
+        const char *cmdline,
         char **argv,
         char *args,
-        size_t *argument_count,
-        size_t *character_count)
+        size_t *out_argc,
+        size_t *out_charc)
 {
-    const char *p = cmdstart;
+    const char *p = cmdline;
     char c = '\0';
     bool copy_character = false;
     bool in_quotes = false;
     size_t numslash = 0;
 
-    assert(cmdstart);
-    assert(argument_count);
-    assert(character_count);
+    assert(cmdline);
+    assert(out_argc);
+    assert(out_charc);
     assert(!argv || args);
 
-    *character_count = 0;
-    *argument_count = 1;
+    *out_charc = 0;
+    *out_argc = 1;
 
     /* Parse the program name. */
     if(argv != NULL)
@@ -1237,7 +1237,7 @@ void aparse__parse_win32_cmdline(
             continue;
         }
 
-        ++*character_count;
+        ++*out_charc;
 
         if(args != NULL)
             *args++ = *p;
@@ -1268,7 +1268,7 @@ void aparse__parse_win32_cmdline(
         if(argv != NULL)
             *argv++ = args;
 
-        ++*argument_count;
+        ++*out_argc;
 
         for(;;)
         {
@@ -1302,7 +1302,7 @@ void aparse__parse_win32_cmdline(
                 if(args != NULL)
                     *args++ = '\\';
 
-                ++*character_count;
+                ++*out_charc;
                 --numslash;
             }
 
@@ -1314,7 +1314,7 @@ void aparse__parse_win32_cmdline(
                 if(args != NULL)
                     *args++ = *p;
 
-                ++*character_count;
+                ++*out_charc;
             }
 
             ++p;
@@ -1323,7 +1323,7 @@ void aparse__parse_win32_cmdline(
         if(args != NULL)
             *args++ = '\0';
 
-        ++*character_count;
+        ++*out_charc;
     }
 }
 

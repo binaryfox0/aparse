@@ -75,11 +75,11 @@ aparse_error_t aparse__parse_recursive(
         aparse__persistent_state_t *persistent,
         aparse_result_t *result);
 void aparse__parse_win32_cmdline(
-    const char *cmdstart,
-    char **argv,
-    char *args,
-    size_t *argument_count,
-    size_t *character_count);
+        const char *cmdline,
+        char **argv,
+        char *args,
+        size_t *out_argc,
+        size_t *out_charc);
 
 void *aparse__malloc(
         const aparse_config_t *config, 

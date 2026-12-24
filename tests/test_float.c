@@ -176,10 +176,14 @@ TEST test_float_invalid_arguments_and_specification(void)
     PASS();
 }
 
-SUITE(test_float_suite)
+GREATEST_MAIN_DEFS();
+
+int main(int argc, char **argv)
 {
+    GREATEST_MAIN_BEGIN();
     RUN_TEST(test_float_success_values);
     RUN_TEST(test_float_invalid_values);
     RUN_TEST(test_float_overflow_and_underflow);
     RUN_TEST(test_float_invalid_arguments_and_specification);
+    GREATEST_MAIN_END();
 }

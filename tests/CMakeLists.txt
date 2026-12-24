@@ -1,20 +1,31 @@
+cmake_minimum_required(VERSION 3.16)
+
 add_subdirectory(deps/greatest)
+
+function(aparse_add_test NAME)
+    set(TEST_NAME "test_${NAME}")
+
+    add_executable(${TEST_NAME} "${TEST_NAME}.c")
+    target_include_directories(${TEST_NAME} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(${TEST_NAME} PRIVATE aparse greatest)
+    target_add_strict_flags(${TEST_NAME})
+    target_add_asan(${TEST_NAME})
+    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+endfunction()
 
 add_executable(test_runner
     test.c
     test_ez.c
-    test_float.c
-    test_integer.c
     test_multi.c
     test_win32cmdline.c
     test_completion.c)
-target_link_libraries(test_runner PRIVATE aparse greatest)
 target_include_directories(test_runner PRIVATE ${PROJECT_SOURCE_DIR}/src)
-set_target_properties(test_runner PROPERTIES
-    C_STANDARD 11
-    C_STANDARD_REQUIRED YES
-    C_EXTENSIONS NO)
+target_link_libraries(test_runner PRIVATE aparse greatest)
 target_add_asan(test_runner)
+
+aparse_add_test(integer)
+aparse_add_test(float)
+aparse_add_test(encoding)
 
 add_test(NAME test_runner COMMAND test_runner)
 
