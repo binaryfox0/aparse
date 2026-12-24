@@ -78,6 +78,7 @@ add_library(aparse STATIC
     src/aparse_values.c
     src/aparse_utils.c
     src/aparse_enum.c
+    src/aparse_encoding.c
     src/aparse.c)
 
 target_include_directories(aparse PUBLIC include)

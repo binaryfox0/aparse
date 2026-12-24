@@ -144,7 +144,8 @@ typedef enum
     APARSE_TYPE_UINT,
     APARSE_TYPE_FLOAT,
     APARSE_TYPE_DOUBLE,
-    APARSE_TYPE_BOOL
+    APARSE_TYPE_BOOL,
+    APARSE_TYPE_WIDE_STRING
 } aparse_argument_type_t;
 
 /* Argument role. POSITIONAL takes non-option input; FLAG takes no value;
@@ -565,8 +566,8 @@ typedef enum
 
 /* Operation status. APARSE_ERR_USER carries the detailed outcome in
  * result->user_error. Other statuses indicate API, specification, allocation,
- * depth, or internal failures; diagnostic fields may be incomplete. Some
- * enumerated statuses are reserved and are not produced by the current argv
+ * depth, encoding, buffer, or internal failures; diagnostic fields may be incomplete.
+ * Some enumerated statuses are reserved and are not produced by the current argv
  * implementation. */
 typedef enum
 {
@@ -586,7 +587,9 @@ typedef enum
     APARSE_ERR_SIZE_OVERFLOW, /* An allocation size or capacity calculation overflowed. */
 
     APARSE_ERR_INVALID_CMDLINE, /* Reserved for command-line string parsing. */
-    APARSE_ERR_INVALID_ENCODING, /* Reserved for input encoding validation. */
+    APARSE_ERR_INVALID_ENCODING, /* Input contains malformed encoded data. */
+    APARSE_ERR_INCOMPLETE_INPUT, /* Input ends in the middle of an encoded character. */
+    APARSE_ERR_BUFFER_TOO_SMALL, /* Output buffer cannot hold the next converted character. */
 
     APARSE_ERR_USER, /* Input caused a user outcome; inspect result->user_error. */
 
@@ -594,7 +597,6 @@ typedef enum
 
     APARSE__ERR_COUNT /* Sentinel: number of library statuses; not a status. */
 } aparse_error_t;
-
 
 /* =========================================================================
  * Parse result types
@@ -819,6 +821,64 @@ bool aparse_dispatch_request(
         const char *description,
         const char *epilog,
         const char *version);
+
+/* =========================================================================
+ * Encoding conversion utils
+ * ========================================================================= */
+
+typedef enum 
+{
+    APARSE_CONVERSION_STRICT = 0,
+    APARSE_CONVERSION_LENIENT,
+} aparse_conversion_mode_t;
+
+/*
+ * Convert UTF-8 to UTF-16. src may be NULL only when src_len is zero.
+ * src_len is measured in bytes. dest_len must be non-NULL. dest may be NULL
+ * only when dest_capacity is zero, in which case the function performs a
+ * size query and stores the exact required number of UTF-16 code units in
+ * *dest_len. Otherwise, dest_capacity is measured in UTF-16 code units.
+ *
+ * APARSE_CONVERSION_STRICT rejects malformed or incomplete UTF-8 sequences.
+ * APARSE_CONVERSION_LENIENT replaces malformed input with U+FFFD.
+ *
+ * Conversion is all-or-nothing. APARSE_ERR_OK means conversion completed or
+ * the size query succeeded. APARSE_ERR_BUFFER_TOO_SMALL means the destination
+ * capacity is insufficient; *dest_len receives the required capacity and
+ * dest remains unchanged. Other errors indicate invalid arguments, encoding
+ * errors, or size overflow. The destination is not null-terminated.
+ */
+aparse_error_t aparse_convert_utf8_to_utf16(
+    const uint8_t *src,
+    size_t src_len,
+    uint16_t *dest,
+    size_t dest_capacity,
+    size_t *dest_len,
+    aparse_conversion_mode_t mode);
+
+/*
+ * Convert UTF-16 to UTF-8. src may be NULL only when src_len is zero.
+ * src_len is measured in UTF-16 code units. dest_len must be non-NULL.
+ * dest may be NULL only when dest_capacity is zero, in which case the
+ * function performs a size query and stores the exact required number of
+ * UTF-8 bytes in *dest_len. Otherwise, dest_capacity is measured in bytes.
+ *
+ * APARSE_CONVERSION_STRICT rejects unpaired UTF-16 surrogates.
+ * APARSE_CONVERSION_LENIENT replaces unpaired surrogates with U+FFFD.
+ *
+ * Conversion is all-or-nothing. APARSE_ERR_OK means conversion completed or
+ * the size query succeeded. APARSE_ERR_BUFFER_TOO_SMALL means the destination
+ * capacity is insufficient; *dest_len receives the required capacity and
+ * dest remains unchanged. Other errors indicate invalid arguments, encoding
+ * errors, or size overflow. The destination is not null-terminated.
+ */
+aparse_error_t aparse_convert_utf16_to_utf8(
+    const uint16_t *src,
+    size_t src_len,
+    uint8_t *dest,
+    size_t dest_capacity,
+    size_t *dest_len,
+    aparse_conversion_mode_t mode);
 
 #ifdef __cplusplus 
 }
