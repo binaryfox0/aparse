@@ -127,7 +127,7 @@ These macros are intended for static or stack-created argument arrays:
 - `APARSE_EZ_SUBPARSERS(metavar, subparser_array)`
 - `APARSE_EZ_EXTENSION(extension_args_array)`
 
-`APARSE_EZ_STRING` expects `char **`; the destination points to the borrowed command-line string. For a fixed `char[]` buffer, use `APARSE_EZ_OPTION` or `APARSE_EZ_POSITIONAL` with `sizeof(buffer)`.
+`APARSE_EZ_STRING` expects `char **`; the destination points to a borrowed UTF-8 token in `result.cmdline.tok`. For a fixed `char[]` buffer, use `APARSE_EZ_OPTION` or `APARSE_EZ_POSITIONAL` with `sizeof(buffer)`.
 
 `APARSE_EZ_SUBPARSERS` and `APARSE_EZ_SUBPARSER` require actual arrays, not the first element of a decayed pointer, because their macros calculate `sizeof(array) / sizeof(array[0])`.
 
@@ -135,7 +135,8 @@ These macros are intended for static or stack-created argument arrays:
 
 `aparse_argument_t.type` selects conversion:
 
-- `APARSE_TYPE_STRING`: fixed `char[]` or borrowed `char *`
+- `APARSE_TYPE_STRING`: fixed `char[]` or borrowed `const char *` into `result.cmdline.tok`
+- `APARSE_TYPE_UTF16_STRING`: fixed `uint16_t[]` or borrowed `const uint16_t *`. For bounded destinations, `.size` is the capacity in UTF-16 code units, including the terminating zero; for borrowed destinations, use `APARSE_STRING_UNBOUNDED`.
 - `APARSE_TYPE_INT`: signed integer destination
 - `APARSE_TYPE_UINT`: unsigned integer destination
 - `APARSE_TYPE_FLOAT`: `float`
@@ -323,7 +324,7 @@ The implementation requires:
 - a non-NULL `result`
 - `args != NULL` if `args_count > 0`
 
-The parser rejects missing values and required positionals, unknown commands, unexpected root arguments, invalid/overflowing values, verification failures, and invalid specifications. Input strings and argument definitions are borrowed and must remain valid while the result is inspected.
+The parser rejects missing values and required positionals, unknown commands, unexpected root arguments, invalid/overflowing values, verification failures, and invalid specifications. Input tokens are copied into `result.cmdline`; argument definitions remain borrowed and must remain valid while the result is inspected.
 
 The result is zeroed at the start of parsing. Allocate it with `{0}` and release parser-owned storage once parsing is complete.
 
@@ -342,7 +343,19 @@ aparse_error_t aparse_parse_from_win32_cmdline(
 This parses a Windows-style command-line string on any supported build platform.
 `cmdline_len` is measured in bytes; the input does not need to be NUL-terminated.
 The parsed argument strings are stored in result-owned memory and remain valid
-until `aparse_destroy_result()` is called.
+until `aparse_destroy_result()` is called. The same tokenized input is exposed
+for every parse entry point through `result.cmdline`:
+
+- `cmdline.tok` is a `char **` array of NUL-terminated UTF-8 tokens.
+- `cmdline.utf16_toks` is a `uint16_t **` array of corresponding NUL-terminated UTF-16 tokens.
+- `cmdline.tok_count` is the number of tokens, including the program name.
+
+Input tokens must be valid UTF-8. For each encoding, its pointer array and
+contiguous token data share one allocation. Do not free or modify these buffers;
+`aparse_destroy_result()` releases both views. A borrowed
+`APARSE_TYPE_UTF16_STRING` value points directly into the matching UTF-16 token,
+including the correct offset for an inline option value. Bounded UTF-16 values
+are converted into the caller's buffer and always receive a terminating zero.
 
 ## Result and status handling
 
@@ -450,11 +463,11 @@ enabled by default and can be disabled by defining `APARSE_NO_ANSI_ESCAPE`.
 aparse_destroy_result(&result, &aparse_default_config);
 ```
 
-Pass the same allocator configuration used to parse the result. Passing `NULL` selects `aparse_default_config`, and is valid for default-allocator results. `aparse_destroy_result()` releases selected subcommand nodes and child arrays, diagnostic strings, and parser-owned result storage, then zeroes the result.
+Pass the same allocator configuration used to parse the result. Passing `NULL` selects `aparse_default_config`, and is valid for default-allocator results. `aparse_destroy_result()` releases selected subcommand nodes and child arrays, diagnostic strings, and parser-owned result storage, including both command-line token views, then zeroes the result.
 
 Call `aparse_destroy_array(array, config)` for an `aparse_array_t` allocated by the parser or a compatible custom allocator. It frees `array->data` and zeroes the array. Do not destroy array storage separately if it is already owned and released recursively by `aparse_destroy_result()`.
 
-Argument definitions and input strings are not owned by the result and are not freed.
+Argument definitions remain borrowed. Input tokens are copied into `result.cmdline` and are released with the result.
 
 ## Example
 

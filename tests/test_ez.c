@@ -104,7 +104,7 @@ TEST test_ez_positional_macros(void)
 
     ASSERT_EQ(APARSE_ERR_OK, status);
     ASSERT_EQ(APARSE_UERR_OK, result.user_error);
-    ASSERT(string_value == argv[1]);
+    ASSERT(string_value == result.cmdline.tok[1]);
     ASSERT_EQ(-7, int_value);
     ASSERT_EQ(9, uint_value);
     ASSERT_EQ(1.5f, float_value);

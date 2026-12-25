@@ -67,7 +67,7 @@ static bool option_status_matches(
     else if(matches && status == APARSE_ERR_USER)
         matches = result.user_error == expected_user_error &&
             (result.user_error == APARSE_UERR_UNEXPECTED_ARGUMENT ?
-                result.unexpected_args[0] == argv[2] : /* only if the option with nargs need 0 arg */
+                result.unexpected_args[0] == result.cmdline.tok[2] : /* only if the option with nargs need 0 arg */
                 result.arg == &args[0]);
 
     aparse_destroy_array(&values, &aparse_default_config);

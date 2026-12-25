@@ -54,6 +54,7 @@ typedef struct aparse__persistent_state
 {
     size_t argc;
     char *const *argv;
+    uint16_t *const *utf16_argv;
     const aparse_config_t *config;
     aparse__parse_mode_t parse_mode;
     size_t current_idx;

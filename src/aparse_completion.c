@@ -620,10 +620,9 @@ void aparse_print_completion(
 
     /*
      * Handle `--option=value` before ordinary word completion. The text before
-     * '=' must identify an actual option in an active scope.
+     * delim must identify an actual option in an active scope.
      */
-    equal = strchr(current_word, '=');
-
+    equal = strchr(current_word, config->option_delim);
     if(equal)
     {
         option_length = (size_t)(equal - current_word);

@@ -93,7 +93,9 @@ TEST test_win32_cmdline_parsing(void)
     ASSERT_EQ(APARSE_UERR_OK, result.user_error);
     ASSERT_STR_EQ("two words", word);
     ASSERT_EQ(42, number);
-    ASSERT(result.cmdline_storage != NULL);
+    ASSERT(result.cmdline.tok != NULL);
+    ASSERT(result.cmdline.utf16_toks != NULL);
+    ASSERT_EQ(3, result.cmdline.tok_count);
 
     aparse_destroy_result(&result, &aparse_default_config);
     PASS();

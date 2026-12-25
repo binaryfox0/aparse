@@ -58,7 +58,7 @@ static bool integer_result_matches(
     arg.out_val = out_val;
     arg.size = size;
 
-    status = aparse__process_primitive(&arg, value, &result);
+    status = aparse__process_primitive(&arg, value, NULL, 0, &result);
     if(status != expected_status)
         return false;
     if(status == APARSE_ERR_USER)
@@ -206,28 +206,28 @@ TEST test_integer_invalid_arguments_and_specification(void)
     aparse_argument_t arg = {0};
 
     ASSERT_EQ(APARSE_ERR_INVALID_ARGUMENT,
-            aparse__process_primitive(NULL, "1", &result));
+            aparse__process_primitive(NULL, "1", NULL, 0, &result));
     ASSERT_EQ(APARSE_ERR_INVALID_ARGUMENT,
-            aparse__process_primitive(&arg, NULL, &result));
-    ASSERT_EQ(APARSE_ERR_INVALID_ARGUMENT,
-            aparse__process_primitive(&arg, "1", NULL));
+            aparse__process_primitive(&arg, NULL, NULL, 0, &result));
+    ASSERT_EQ(APARSE_ERR_INVALID_DESTINATION,
+            aparse__process_primitive(&arg, "1", NULL, 0, &result));
 
     arg.kind = APARSE_ARGUMENT_OPTION;
     arg.type = APARSE_TYPE_INT;
     arg.action = APARSE_ACTION_STORE;
     arg.size = sizeof(value);
     ASSERT_EQ(APARSE_ERR_INVALID_DESTINATION,
-            aparse__process_primitive(&arg, "1", &result));
+            aparse__process_primitive(&arg, "1", NULL, 0, &result));
 
     arg.out_val = &value;
     arg.type = APARSE_TYPE_BOOL;
     ASSERT_EQ(APARSE_ERR_INVALID_TYPE,
-            aparse__process_primitive(&arg, "1", &result));
+            aparse__process_primitive(&arg, "1", NULL, 0, &result));
 
     arg.type = APARSE_TYPE_INT;
     arg.size = 3;
     ASSERT_EQ(APARSE_ERR_INVALID_SIZE,
-            aparse__process_primitive(&arg, "1", &result));
+            aparse__process_primitive(&arg, "1", NULL, 0, &result));
     PASS();
 }
 

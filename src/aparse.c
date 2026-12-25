@@ -112,7 +112,8 @@ const aparse_config_t aparse_default_config =
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].help = "generate shell completion candidates",
     .builtin_actions[APARSE_BUILTIN_ACTION_COMPLETION].hidden = true,
     .space_per_indent = APARSE__SPACE_PER_INDENT,
-    .start_idx = 1
+    .start_idx = 1,
+    .option_delim = '='
 };
 
 /* ========================================================================= */
@@ -124,7 +125,7 @@ const char *aparse_strerror(const aparse_error_t err)
     static const char *const strings[APARSE__ERR_COUNT] =
     {
         [APARSE_ERR_OK]                  = "success",
-        [APARSE_ERR_UNIMPLEMENTED]       = "operation is not implemented",
+        [APARSE_ERR_UNIMPLEMENTED]       = "operation not implemented",
         [APARSE_ERR_INVALID_ARGUMENT]    = "invalid argument",
         [APARSE_ERR_INVALID_SPEC]        = "invalid argument specification",
         [APARSE_ERR_DUPLICATE_NAME]      = "duplicate argument name",
@@ -135,9 +136,11 @@ const char *aparse_strerror(const aparse_error_t err)
         [APARSE_ERR_SIZE_OVERFLOW]       = "size calculation overflow",
         [APARSE_ERR_INVALID_CMDLINE]     = "invalid command-line string",
         [APARSE_ERR_INVALID_ENCODING]    = "invalid character encoding",
+        [APARSE_ERR_INCOMPLETE_INPUT]    = "incomplete encoded character",
+        [APARSE_ERR_BUFFER_TOO_SMALL]    = "buffer too small",
         [APARSE_ERR_INTERNAL]            = "internal error",
         [APARSE_ERR_USER]                = "user error",
-        [APARSE_ERR_TOO_DEEP]            = "subcommand nesting is too deep"
+        [APARSE_ERR_TOO_DEEP]            = "subcommand nesting too deep"
     };
 
     if((int)err < 0 || err >= APARSE__ERR_COUNT)
@@ -216,7 +219,8 @@ void aparse_destroy_result(
 
     aparse__destroy_subcommand_node(&result->subcommand_root, allocator);
     aparse_destroy_array(&result->missing_args, allocator);
-    aparse__free(allocator, result->cmdline_storage);
+    aparse__free(allocator, result->cmdline.tok);
+    aparse__free(allocator, result->cmdline.utf16_toks);
     aparse__destroy_completion(&result->completion, config);
     memset(result, 0, sizeof(*result));
 }

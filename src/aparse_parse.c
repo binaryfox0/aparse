@@ -69,7 +69,8 @@ typedef struct aparse__matched_argument_t
 static APARSE__INLINE bool aparse__name_matches(
         const char *name,
         const char *carg,
-        const bool allow_equal)
+        const bool allow_equal,
+        const aparse_config_t *config)
 {
     size_t len = 0;
 
@@ -80,17 +81,18 @@ static APARSE__INLINE bool aparse__name_matches(
     if(len == 0 || strncmp(name, carg, len) != 0)
         return false;
 
-    return carg[len] == '\0' || (allow_equal && carg[len] == '=');
+    return carg[len] == '\0' || (allow_equal && carg[len] == config->option_delim);
 }
 
 static APARSE__INLINE bool aparse__match_arg_single(
         const char *shortopt,
         const char *longopt,
         const char *carg,
-        const bool allow_equal)
+        const bool allow_equal,
+        const aparse_config_t *config)
 {
-    return aparse__name_matches(shortopt, carg, allow_equal) ||
-           aparse__name_matches(longopt, carg, allow_equal);
+    return aparse__name_matches(shortopt, carg, allow_equal, config) ||
+           aparse__name_matches(longopt, carg, allow_equal, config);
 }
 
 static aparse__matched_argument_t aparse__match_arg_impl(
@@ -99,13 +101,14 @@ static aparse__matched_argument_t aparse__match_arg_impl(
         size_t args_count,
         const char *carg,
         size_t *idx,
-        aparse__matched_argument_t *positional)
+        const aparse_config_t *config,
+        aparse__matched_argument_t *out_matched)
 {
     aparse__matched_argument_t matched = { SIZE_MAX, NULL };
 
     assert(scope);
     assert(idx);
-    assert(positional);
+    assert(out_matched);
     assert(carg);
 
     for(size_t i = 0; i < args_count; i++)
@@ -117,7 +120,7 @@ static aparse__matched_argument_t aparse__match_arg_impl(
         {
             matched = aparse__match_arg_impl(
                     scope, arg->children, arg->children_count,
-                    carg, idx, positional);
+                    carg, idx, config, out_matched);
 
             if(matched.idx != SIZE_MAX)
                 return matched;
@@ -132,19 +135,20 @@ static aparse__matched_argument_t aparse__match_arg_impl(
         {
             assert(scope->states != NULL);
 
-            if(positional->idx == SIZE_MAX &&
+            if(out_matched->idx == SIZE_MAX &&
                scope->states[arg_idx].processed_count == 0)
             {
-                positional->idx = arg_idx;
-                positional->arg = arg;
+                out_matched->idx = arg_idx;
+                out_matched->arg = arg;
             }
 
             continue;
         }
 
         if(aparse__match_arg_single(
-                    arg->shortopt, arg->longopt, carg,
-                    arg->kind == APARSE_ARGUMENT_OPTION))
+                arg->shortopt, arg->longopt, carg,
+                arg->kind == APARSE_ARGUMENT_OPTION,
+                config))
         {
             matched.idx = arg_idx;
             matched.arg = arg;
@@ -173,10 +177,11 @@ static aparse__matched_argument_t aparse__match_arg(
         const aparse_builtin_action_t *builtin = &config->builtin_actions[i];
 
         if(aparse__match_arg_single(
-                    builtin->shortopt,
-                    builtin->longopt,
-                    carg,
-                    i == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT))
+                builtin->shortopt,
+                builtin->longopt,
+                carg,
+                i == APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT,
+                config))
         {
             matched.arg = APARSE__ARG((uintptr_t)i);
             return matched;
@@ -185,7 +190,7 @@ static aparse__matched_argument_t aparse__match_arg(
 
     matched = aparse__match_arg_impl(
             scope, scope->args, scope->args_count,
-            carg, &idx, &positional);
+            carg, &idx, config, &positional);
 
     return matched.idx != SIZE_MAX ? matched : positional;
 }
@@ -199,9 +204,17 @@ static APARSE__INLINE size_t aparse__estimate_elem_size(
 {
     assert(arg);
 
-    return arg->type == APARSE_TYPE_STRING &&
-        arg->size == APARSE_STRING_UNBOUNDED ?
-            sizeof(const char *) : arg->size;
+    if((arg->type == APARSE_TYPE_STRING ||
+            arg->type == APARSE_TYPE_UTF16_STRING) &&
+            arg->size == APARSE_STRING_UNBOUNDED)
+        return arg->type == APARSE_TYPE_STRING ?
+            sizeof(const char *) : sizeof(const uint16_t *);
+
+    if(arg->type == APARSE_TYPE_UTF16_STRING)
+        return arg->size <= SIZE_MAX / sizeof(uint16_t) ?
+            arg->size * sizeof(uint16_t) : 0;
+
+    return arg->size;
 }
 
 static aparse_error_t aparse__process_multi(
@@ -221,6 +234,7 @@ static aparse_error_t aparse__process_multi(
     size_t elem_size = 0;
     size_t required_capacity = 0;
     size_t value_idx = 0;
+    size_t token_idx = 0;
     void *array_ptr = NULL;
     aparse_array_t *out_arr = NULL;
     aparse_argument_t arg_copy = {0};
@@ -253,14 +267,14 @@ static aparse_error_t aparse__process_multi(
 
     if(arg->kind == APARSE_ARGUMENT_OPTION)
     {
-        value = strchr(carg, '=');
-
+        value = strchr(carg, persistent->config->option_delim);
         if(value)
             value++;
     }
 
     available = value != NULL;
     value_idx = persistent->current_idx;
+    token_idx = persistent->current_idx - 1;
 
     /* Collect argv values until cardinality is satisfied or parsing stops. */
     while(persistent->current_idx < persistent->argc)
@@ -381,6 +395,8 @@ static aparse_error_t aparse__process_multi(
     }
 
     elem_size = aparse__estimate_elem_size(arg);
+    if(elem_size == 0)
+        return APARSE_ERR_SIZE_OVERFLOW;
 
     if(aparse__arg_is_array(arg))
     {
@@ -412,7 +428,8 @@ static aparse_error_t aparse__process_multi(
         arg_copy.out_val =
             (uint8_t *)array_ptr + elem_size * (state ? state->item_idx++ : 0);
 
-        err = aparse__process_primitive(&arg_copy, value, result);
+        err = aparse__process_primitive(
+                &arg_copy, value, persistent, token_idx, result);
 
         if(err != APARSE_ERR_OK)
         {
@@ -434,7 +451,9 @@ static aparse_error_t aparse__process_multi(
             (uint8_t *)array_ptr + elem_size * (state ? state->item_idx++ : 0);
 
         err = aparse__process_primitive(
-                &arg_copy, persistent->argv[value_idx++], result);
+                &arg_copy, persistent->argv[value_idx], persistent,
+                value_idx, result);
+        value_idx++;
 
         if(err != APARSE_ERR_OK)
         {
@@ -755,6 +774,49 @@ static void aparse__result_remap(
         result->arg = target_arg;
 }
 
+static const char *aparse__cmdline_remap_token(
+        const aparse_cmdline_t *source,
+        char *const *destination,
+        const char *token)
+{
+    size_t i = 0;
+
+    if(!source || !destination || !token)
+        return token;
+
+    for(i = 0; i < source->tok_count; i++)
+    {
+        if(token == source->tok[i])
+            return destination[i];
+    }
+
+    return token;
+}
+
+static void aparse__completion_remap_tokens(
+        aparse_completion_t *completion,
+        const aparse_cmdline_t *source,
+        char *const *destination)
+{
+    const char **words = NULL;
+    size_t i = 0;
+
+    if(!completion || !source || !destination)
+        return;
+
+    completion->command_line = aparse__cmdline_remap_token(
+            source, destination, completion->command_line);
+    completion->word_breaks = aparse__cmdline_remap_token(
+            source, destination, completion->word_breaks);
+
+    words = completion->words.data;
+    for(i = 0; words && i < completion->words.size; i++)
+    {
+        words[i] = aparse__cmdline_remap_token(
+                source, destination, words[i]);
+    }
+}
+
 static void aparse__process_completion_request(
         const aparse__persistent_state_t *persistent,
         aparse_result_t *result)
@@ -892,10 +954,14 @@ static void aparse__process_completion_request(
                 APARSE__ARRSZ(completion_args_template));
 
         aparse__destroy_completion(&result->completion, &completion_config);
+        aparse__free(persistent->config, result->cmdline.tok);
+        aparse__free(persistent->config, result->cmdline.utf16_toks);
         *result = completion_result;
         memset(&completion_result, 0, sizeof(completion_result));
     }
 
+    aparse__completion_remap_tokens(
+            &result->completion, &completion_result.cmdline, persistent->argv);
     goto cleanup;
 
 invalid_template:
@@ -1175,6 +1241,122 @@ aparse_error_t aparse__parse_recursive(
 /* MARK: Parsing API                                                         */
 /* ========================================================================= */
 
+/* Build owned UTF-8 and UTF-16 token views. Each pointer array and its
+ * contiguous token data share one allocation, so each view needs one free. */
+static aparse_error_t aparse__cmdline_create(
+        char *const *argv,
+        const size_t argc,
+        const aparse_config_t *config,
+        aparse_cmdline_t *cmdline)
+{
+    size_t utf8_size = 0;
+    size_t utf16_size = 0;
+    size_t utf8_offset = 0;
+    size_t utf16_offset = 0;
+    size_t utf16_ptr_size = 0;
+    size_t utf16_data_offset = 0;
+    size_t i = 0;
+    void *utf16_data = NULL;
+    aparse_error_t rc = APARSE_ERR_OK;
+
+    if(!argv || !argc || !config || !cmdline ||
+            argc > SIZE_MAX / sizeof(*cmdline->tok) ||
+            argc > SIZE_MAX / sizeof(*cmdline->utf16_toks))
+        return APARSE_ERR_INVALID_ARGUMENT;
+
+    memset(cmdline, 0, sizeof(*cmdline));
+
+    for(i = 0; i < argc; i++)
+    {
+        size_t len = 0;
+        size_t units = 0;
+
+        if(!argv[i])
+            return APARSE_ERR_INVALID_ARGUMENT;
+
+        len = strlen(argv[i]);
+        if(len == SIZE_MAX || utf8_size > SIZE_MAX - len - 1)
+            return APARSE_ERR_SIZE_OVERFLOW;
+        utf8_size += len + 1;
+
+        rc = aparse_convert_utf8_to_utf16(
+                (const uint8_t *)argv[i], len, NULL, 0, &units,
+                APARSE_CONVERSION_STRICT);
+        if(rc != APARSE_ERR_OK)
+            return rc;
+
+        if(units == SIZE_MAX || utf16_size > SIZE_MAX - units - 1)
+            return APARSE_ERR_SIZE_OVERFLOW;
+        utf16_size += units + 1;
+    }
+
+    utf16_ptr_size = argc * sizeof(*cmdline->utf16_toks);
+    utf16_data_offset = utf16_ptr_size;
+
+    if(utf16_data_offset % _Alignof(uint16_t))
+    {
+        size_t padding = _Alignof(uint16_t) -
+            utf16_data_offset % _Alignof(uint16_t);
+
+        if(utf16_data_offset > SIZE_MAX - padding)
+            return APARSE_ERR_SIZE_OVERFLOW;
+
+        utf16_data_offset += padding;
+    }
+
+    if(utf8_size > SIZE_MAX - argc * sizeof(*cmdline->tok) ||
+            utf16_size > (SIZE_MAX - utf16_data_offset) / sizeof(uint16_t))
+        return APARSE_ERR_SIZE_OVERFLOW;
+
+    cmdline->tok = aparse__malloc(
+            config, argc * sizeof(*cmdline->tok) + utf8_size);
+    if(!cmdline->tok)
+        return APARSE_ERR_OUT_OF_MEMORY;
+
+    cmdline->utf16_toks = aparse__malloc(
+            config, utf16_data_offset + utf16_size * sizeof(uint16_t));
+    if(!cmdline->utf16_toks)
+    {
+        aparse__free(config, cmdline->tok);
+        memset(cmdline, 0, sizeof(*cmdline));
+        return APARSE_ERR_OUT_OF_MEMORY;
+    }
+
+    utf16_data = (uint8_t *)cmdline->utf16_toks + utf16_data_offset;
+
+    for(i = 0; i < argc; i++)
+    {
+        size_t len = strlen(argv[i]);
+        size_t units = 0;
+
+        cmdline->tok[i] = (char *)cmdline->tok +
+            argc * sizeof(*cmdline->tok) + utf8_offset;
+        memcpy(cmdline->tok[i], argv[i], len + 1);
+        utf8_offset += len + 1;
+
+        cmdline->utf16_toks[i] = (uint16_t *)utf16_data + utf16_offset;
+
+        rc = aparse_convert_utf8_to_utf16(
+                (const uint8_t *)argv[i], len,
+                cmdline->utf16_toks[i], utf16_size - utf16_offset,
+                &units, APARSE_CONVERSION_STRICT);
+        if(rc != APARSE_ERR_OK)
+            goto error;
+
+        cmdline->utf16_toks[i][units] = 0;
+        utf16_offset += units + 1;
+    }
+
+    cmdline->tok_count = argc;
+    return APARSE_ERR_OK;
+
+error:
+    aparse__free(config, cmdline->tok);
+    aparse__free(config, cmdline->utf16_toks);
+    memset(cmdline, 0, sizeof(*cmdline));
+    return rc;
+}
+
 aparse_error_t aparse_parse_from_argv(
         const int argc,
         char *const *argv,
@@ -1184,23 +1366,29 @@ aparse_error_t aparse_parse_from_argv(
         aparse_result_t *result)
 {
     aparse__persistent_state_t persistent = {0};
+    aparse_error_t rc = APARSE_ERR_OK;
 
     if(argc <= 0 || !argv || (!args && args_count > 0) ||
             !aparse__config_is_valid(config) || !result)
         return APARSE_ERR_INVALID_ARGUMENT;
 
+    memset(result, 0, sizeof(*result));
+    rc = aparse__cmdline_create(argv, (size_t)argc, config, &result->cmdline);
+    if(rc != APARSE_ERR_OK)
+        return rc;
+
     persistent.argc = (size_t)argc;
-    persistent.argv = argv;
+    persistent.argv = result->cmdline.tok;
+    persistent.utf16_argv = result->cmdline.utf16_toks;
     persistent.config = config;
     persistent.parse_mode = APARSE__PARSE_MODE_NORMAL;
     persistent.current_idx = (size_t)config->start_idx;
+    result->program = result->cmdline.tok[0];
 
-    memset(result, 0, sizeof(*result));
-    result->program = argv[0];
-
-    return aparse__parse_recursive(
+    rc = aparse__parse_recursive(
             args, args_count, &result->subcommand_root,
             &persistent, result);
+    return rc;
 }
 
 void aparse__parse_win32_cmdline(
@@ -1401,9 +1589,6 @@ aparse_error_t aparse_parse_from_win32_cmdline(
 
     rc = aparse_parse_from_argv(
             (int)argument_count, argv, args, args_count, config, result);
-    result->cmdline_storage = token_storage;
-    token_storage = NULL;
-
 cleanup:
     aparse__free(config, token_storage);
     aparse__free(config, argv);

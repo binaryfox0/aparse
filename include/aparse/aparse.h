@@ -133,10 +133,12 @@ typedef struct
  * Argument types, kinds, and actions
  * ========================================================================= */
 
-/* Value conversion/storage type. STRING is a borrowed const char * when size
- * is APARSE_STRING_UNBOUNDED, otherwise a bounded char buffer. INT and UINT
- * use 1, 2, 4, or 8-byte integer storage; FLOAT and DOUBLE use their C types.
- * BOOL is supported for flags, not as a value-taking primitive. */
+/* Value conversion/storage type. STRING uses a borrowed const char * when
+ * size is APARSE_STRING_UNBOUNDED, otherwise a bounded char buffer.
+ * UTF16_STRING uses the corresponding const uint16_t * or uint16_t[] storage;
+ * bounded size is measured in UTF-16 code units, including the terminator.
+ * INT and UINT use 1, 2, 4, or 8-byte storage; FLOAT and DOUBLE use their
+ * C types. BOOL is supported for flags, not as a value-taking primitive. */
 typedef enum
 {
     APARSE_TYPE_STRING,
@@ -145,7 +147,7 @@ typedef enum
     APARSE_TYPE_FLOAT,
     APARSE_TYPE_DOUBLE,
     APARSE_TYPE_BOOL,
-    APARSE_TYPE_WIDE_STRING
+    APARSE_TYPE_UTF16_STRING
 } aparse_argument_type_t;
 
 /* Argument role. POSITIONAL takes non-option input; FLAG takes no value;
@@ -528,6 +530,7 @@ typedef struct aparse_config
     aparse_builtin_action_t builtin_actions[APARSE_BUILTIN_ACTION_COUNT];
     int space_per_indent;
     int start_idx;
+    char option_delim;
 } aparse_config_t;
 
 extern const aparse_config_t aparse_default_config;
@@ -637,10 +640,23 @@ typedef struct aparse_completion
 
 #define APARSE_ERROR_MESSAGE_SIZE 512
 
+/* Tokenized command-line storage owned by aparse_result_t. tok and
+ * utf16_toks are pointer arrays whose entries point into their respective
+ * contiguous token-storage allocations. Each token is NUL-terminated.
+ * tok_count includes argv[0]. The arrays and their token data are released by
+ * aparse_destroy_result(); do not free or modify them. */
+typedef struct
+{
+    char **tok;
+    uint16_t **utf16_toks;
+    size_t tok_count;
+} aparse_cmdline_t;
+
 /*
- * Parse outputs and diagnostics. argv strings and argument definitions are
- * borrowed; dynamically allocated arrays and the selected command tree belong
- * to the result and must be released with aparse_destroy_result().
+ * Parse outputs and diagnostics. Argument definitions are borrowed; input
+ * tokens are copied into result-owned UTF-8 and UTF-16 token views. Dynamically
+ * allocated arrays and the selected command tree also belong to the result
+ * and must be released with aparse_destroy_result().
  *
  * user_error is APARSE_UERR_OK on success or identifies the user outcome for
  * APARSE_ERR_USER. verification_error is the callback's borrowed message for
@@ -650,9 +666,8 @@ typedef struct aparse_completion
  * stack contains the parsed scope chain for every parse, including partial
  * command paths that end in a user error. builtin_action_name is the
  * configured trigger spelling. For errors while parsing a built-in action's
- * value, arg is an internal built-in
- * action marker rather than an aparse_argument_t pointer. program is borrowed
- * argv[0]; for Win32 command-line parsing it points into cmdline_storage.
+ * value, arg is an internal built-in action marker rather than an
+ * aparse_argument_t pointer. program points into cmdline.tok.
  * strings.data is const char *[] containing unexpected tokens or missing
  * positional names. subcommand_root contains selected commands.
  * Fields not relevant to an outcome may be zero or partially populated.
@@ -675,8 +690,7 @@ typedef struct
     aparse_builtin_action_kind_t builtin_action;
     aparse_completion_t completion;
 
-    /* Borrowed argv[0]. For Win32 command-line parsing this points into
-     * cmdline_storage. */
+    /* Program token; points into cmdline.tok. */
     const char *program;
 
     char *const *unexpected_args;
@@ -689,8 +703,8 @@ typedef struct
     /* Selected subcommand tree. */
     aparse_subcommand_node_t subcommand_root;
 
-    /* Backing storage for tokens from aparse_parse_from_win32_cmdline(). */
-    char *cmdline_storage;
+    /* UTF-8 and UTF-16 token views, available for every parse entry point. */
+    aparse_cmdline_t cmdline;
 } aparse_result_t;
 
 #ifdef __cplusplus
@@ -722,13 +736,18 @@ void aparse_get_program_name(
 
 /*
  * Parse argv beginning at argv[1]; argv[0] is treated as the program name.
+ * The result owns UTF-8 and UTF-16 token arrays in result->cmdline; each
+ * token is separately NUL-terminated and both views remain valid until the
+ * result is destroyed. Input argv strings are copied and must contain valid
+ * UTF-8 so the UTF-16 view can be constructed.
  * argc must be positive, argv and result must be non-NULL, and args may be
  * NULL only when args_count is zero. config must provide realloc and free.
  *
  * The result is zeroed before parsing. APARSE_ERR_OK means parsing and scope
  * finalization completed. APARSE_ERR_USER reports invalid input or a
  * help/version request; inspect result->user_error. Other statuses report
- * library or API failures. Input strings and definitions are borrowed.
+ * library or API failures. Input tokens are copied; argument definitions are
+ * borrowed.
  * Destination writes are not rolled back after an error. Arrays and command
  * nodes allocated before return remain result-owned and must be released by
  * aparse_destroy_result(), including after errors.

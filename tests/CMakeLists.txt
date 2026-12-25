@@ -26,6 +26,7 @@ target_add_asan(test_runner)
 aparse_add_test(integer)
 aparse_add_test(float)
 aparse_add_test(encoding)
+aparse_add_test(utf16_string)
 
 add_test(NAME test_runner COMMAND test_runner)
 

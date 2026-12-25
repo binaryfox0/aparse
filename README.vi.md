@@ -158,8 +158,15 @@ Dùng designated initializer để thiết lập giá trị mặc định, callb
 
 Đích chuỗi có thể là chuỗi tham chiếu trực tiếp hoặc bộ đệm có kích thước cố định:
 
-- Dùng `APARSE_STRING_UNBOUNDED` (giá trị zero) cùng vùng lưu trữ `const char **` hoặc `char **` để tham chiếu chuỗi đầu vào.
+- Dùng `APARSE_STRING_UNBOUNDED` (giá trị zero) cùng vùng lưu trữ `const char **` hoặc `char **` để tham chiếu token UTF-8 đã phân tích trong `result.cmdline.tok`.
 - Dùng `sizeof(buffer)` để sao chép chuỗi vào bộ đệm `char[]` có kích thước cố định.
+- Dùng `APARSE_TYPE_UTF16_STRING` với `const uint16_t **` để tham chiếu trực tiếp chuỗi UTF-16, hoặc dùng bộ đệm `uint16_t[]` và đặt `.size` bằng sức chứa tính theo đơn vị UTF-16 (bao gồm cả ký tự kết thúc).
+
+Mỗi kết quả phân tích đều chứa `result.cmdline`, cung cấp hai dạng token:
+`cmdline.tok` (`char **`) và `cmdline.utf16_toks` (`uint16_t **`). Mỗi phần tử
+là một token kết thúc bằng NUL và `tok_count` bao gồm tên chương trình. Cả hai
+dạng đều thuộc quyền sở hữu của result và còn hợp lệ cho đến khi gọi
+`aparse_destroy_result()`. Token đầu vào phải là UTF-8 hợp lệ.
 
 Đích số nguyên sử dụng vùng lưu trữ 1, 2, 4 hoặc 8 byte. Float và double sử dụng kích thước của kiểu C tương ứng.
 
@@ -408,7 +415,7 @@ Mặc định, output được ghi ra stderr. Biên dịch với `APARSE_PRINT_T
 
 ## Vòng đời và dọn dẹp
 
-Định nghĩa argument và chuỗi đầu vào được tham chiếu trực tiếp (borrowed). Chúng phải còn hợp lệ trong suốt quá trình phân tích và khi đọc kết quả.
+Định nghĩa argument được tham chiếu trực tiếp và phải còn hợp lệ khi đọc kết quả. Token đầu vào được sao chép vào `result.cmdline` và còn hợp lệ cho đến khi gọi `aparse_destroy_result()`.
 
 Khởi tạo result bằng `{0}` và hủy sau khi sử dụng:
 

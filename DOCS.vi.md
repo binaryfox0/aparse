@@ -127,7 +127,7 @@ Các macro này dành cho mảng tham số tĩnh hoặc trên stack:
 - `APARSE_EZ_SUBPARSERS(metavar, subparser_array)`
 - `APARSE_EZ_EXTENSION(extension_args_array)`
 
-`APARSE_EZ_STRING` mong đợi `char **`; đích trỏ tới chuỗi dòng lệnh được tham chiếu trực tiếp. Với bộ đệm `char[]` cố định, dùng `APARSE_EZ_OPTION` hoặc `APARSE_EZ_POSITIONAL` và truyền `sizeof(buffer)`.
+`APARSE_EZ_STRING` mong đợi `char **`; đích trỏ tới token UTF-8 được tham chiếu trực tiếp trong `result.cmdline.tok`. Với bộ đệm `char[]` cố định, dùng `APARSE_EZ_OPTION` hoặc `APARSE_EZ_POSITIONAL` và truyền `sizeof(buffer)`.
 
 `APARSE_EZ_SUBPARSERS` và `APARSE_EZ_SUBPARSER` yêu cầu mảng thực, không phải phần tử đầu tiên của con trỏ bị decayed, vì macro tính `sizeof(array) / sizeof(array[0])`.
 
@@ -135,7 +135,8 @@ Các macro này dành cho mảng tham số tĩnh hoặc trên stack:
 
 `aparse_argument_t.type` chọn cách chuyển đổi:
 
-- `APARSE_TYPE_STRING`: `char[]` cố định hoặc `char *` được tham chiếu trực tiếp
+- `APARSE_TYPE_STRING`: `char[]` cố định hoặc `const char *` tham chiếu vào `result.cmdline.tok`
+- `APARSE_TYPE_UTF16_STRING`: `uint16_t[]` cố định hoặc `const uint16_t *` được tham chiếu trực tiếp. Với đích có kích thước cố định, `.size` là sức chứa tính theo đơn vị UTF-16, bao gồm ký tự zero kết thúc; với đích tham chiếu trực tiếp, dùng `APARSE_STRING_UNBOUNDED`.
 - `APARSE_TYPE_INT`: đích số nguyên có dấu
 - `APARSE_TYPE_UINT`: đích số nguyên không dấu
 - `APARSE_TYPE_FLOAT`: `float`
@@ -342,7 +343,20 @@ Hàm này phân tích chuỗi dòng lệnh theo quy tắc Windows trên mọi n�
 được hỗ trợ. `cmdline_len` được tính bằng byte; chuỗi đầu vào không bắt buộc
 phải kết thúc bằng NUL. Các chuỗi tham số sau khi phân tích được lưu trong bộ
 nhớ thuộc quyền sở hữu của result và còn hợp lệ cho đến khi gọi
-`aparse_destroy_result()`.
+`aparse_destroy_result()`. Dữ liệu token hóa tương tự được cung cấp qua
+`result.cmdline` với mọi hàm phân tích:
+
+- `cmdline.tok` là mảng `char **` chứa các token UTF-8 kết thúc bằng NUL.
+- `cmdline.utf16_toks` là mảng `uint16_t **` chứa các token UTF-16 tương ứng, cũng kết thúc bằng NUL.
+- `cmdline.tok_count` là số token, bao gồm cả tên chương trình.
+
+Token đầu vào phải là UTF-8 hợp lệ. Với mỗi encoding, mảng con trỏ và vùng dữ
+liệu token liên tục tương ứng dùng chung một lần cấp phát. Không tự giải phóng
+hoặc sửa đổi các bộ đệm này; `aparse_destroy_result()` sẽ giải phóng cả hai dạng.
+Giá trị `APARSE_TYPE_UTF16_STRING` tham chiếu trực tiếp
+sẽ trỏ vào token UTF-16 tương ứng, kể cả khi giá trị nằm sau dấu phân cách trong
+một tùy chọn nội tuyến. Giá trị UTF-16 có kích thước cố định được chuyển đổi vào
+bộ đệm của người gọi và luôn có ký tự zero kết thúc.
 
 ## Xử lý kết quả và trạng thái
 
@@ -451,11 +465,11 @@ ra `stdout`. ANSI escape được bật mặc định và có thể tắt bằng
 aparse_destroy_result(&result, &aparse_default_config);
 ```
 
-Truyền cùng cấu hình cấp phát đã dùng để phân tích result. `NULL` sẽ chọn `aparse_default_config` và chỉ hợp lệ với result dùng bộ cấp phát mặc định. `aparse_destroy_result()` giải phóng node subcommand đã chọn, mảng con, chuỗi chẩn đoán và bộ nhớ thuộc parser, sau đó xóa result.
+Truyền cùng cấu hình cấp phát đã dùng để phân tích result. `NULL` sẽ chọn `aparse_default_config` và chỉ hợp lệ với result dùng bộ cấp phát mặc định. `aparse_destroy_result()` giải phóng node subcommand đã chọn, mảng con, chuỗi chẩn đoán và bộ nhớ thuộc parser, bao gồm cả hai dạng token dòng lệnh, sau đó xóa result.
 
 Gọi `aparse_destroy_array(array, config)` cho `aparse_array_t` do parser hoặc bộ cấp phát tùy chỉnh tương thích cấp phát. Hàm này giải phóng `array->data` và xóa array. Không giải phóng bộ nhớ mảng riêng nếu nó đã được `aparse_destroy_result()` giải phóng đệ quy.
 
-Định nghĩa tham số và chuỗi đầu vào không thuộc quyền sở hữu của result nên không được giải phóng.
+Định nghĩa tham số vẫn được tham chiếu trực tiếp. Các token đầu vào được sao chép vào `result.cmdline` và được giải phóng cùng result.
 
 ## Ví dụ
 

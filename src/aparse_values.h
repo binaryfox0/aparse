@@ -40,6 +40,8 @@ aparse_error_t aparse__increment_integer(const aparse_argument_t *arg);
 aparse_error_t aparse__process_primitive(
         const aparse_argument_t *arg,
         const char *carg,
+        const aparse__persistent_state_t *persistent,
+        const size_t token_idx,
         aparse_result_t *result);
 
 #endif /* APARSE_VALUES_H */

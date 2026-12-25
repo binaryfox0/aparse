@@ -83,7 +83,7 @@ static void aparse__apply_default(const aparse_argument_t *arg)
     {
         case APARSE_TYPE_STRING:
             if(arg->size == APARSE_STRING_UNBOUNDED)
-                *(const char **)arg->out_val = 
+                *(const char **)arg->out_val =
                     *(const char *const *)arg->default_val;
             else
             {
@@ -95,6 +95,22 @@ static void aparse__apply_default(const aparse_argument_t *arg)
                     n++;
                 memcpy(arg->out_val, src, n);
                 ((char *)arg->out_val)[n] = '\0';
+            }
+            break;
+
+        case APARSE_TYPE_UTF16_STRING:
+            if(arg->size == APARSE_STRING_UNBOUNDED)
+                *(const uint16_t **)arg->out_val =
+                    *(const uint16_t *const *)arg->default_val;
+            else
+            {
+                const uint16_t *src = (const uint16_t *)arg->default_val;
+                size_t n = 0;
+
+                while(n < arg->size - 1 && src[n])
+                    n++;
+                memcpy(arg->out_val, src, n * sizeof(uint16_t));
+                ((uint16_t *)arg->out_val)[n] = 0;
             }
             break;
 

@@ -118,6 +118,9 @@ static APARSE__INLINE const char *aparse__arg_infer_metavar(
         case APARSE_TYPE_STRING:
             return "STRING";
 
+        case APARSE_TYPE_UTF16_STRING:
+            return "UTF16_STRING";
+
         case APARSE_TYPE_INT:
             return "INT";
 
@@ -147,6 +150,9 @@ static APARSE__INLINE const char *aparse__arg_type_string(
     {
         case APARSE_TYPE_STRING:
             return "string";
+
+        case APARSE_TYPE_UTF16_STRING:
+            return "UTF-16 string";
 
         case APARSE_TYPE_INT:
             return "integer";

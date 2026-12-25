@@ -149,8 +149,15 @@ Use designated initializers for defaults, verification, terminators, and array d
 
 String destinations can be either borrowed or fixed-size:
 
-- Pass `APARSE_STRING_UNBOUNDED` (zero) with `const char **` or `char **` storage to borrow the input string.
+- Pass `APARSE_STRING_UNBOUNDED` (zero) with `const char **` or `char **` storage to borrow the parsed UTF-8 token from `result.cmdline.tok`.
 - Pass `sizeof(buffer)` to copy a string into a fixed `char[]` buffer.
+- Use `APARSE_TYPE_UTF16_STRING` with `const uint16_t **` for a borrowed UTF-16 view, or a `uint16_t[]` buffer with `.size` set to its capacity in UTF-16 code units (including the terminator).
+
+Every parse result also contains `result.cmdline`, which exposes both token views:
+`cmdline.tok` (`char **`) and `cmdline.utf16_toks` (`uint16_t **`). Each entry
+is a NUL-terminated token, and `tok_count` includes the program name. Both
+views are result-owned and remain valid until `aparse_destroy_result()`. Input
+tokens must be valid UTF-8.
 
 Integer destinations use 1-, 2-, 4-, or 8-byte storage. Floats and doubles use the corresponding C types.
 
@@ -409,7 +416,7 @@ Output goes to stderr by default. Build with `APARSE_PRINT_TO_STDOUT` to send pa
 
 ## Lifetime and cleanup
 
-Argument definitions and input strings are borrowed. They must remain valid while parsing and while the result is inspected.
+Argument definitions are borrowed and must remain valid while the result is inspected. Input tokens are copied into `result.cmdline` and remain available until `aparse_destroy_result()` is called.
 
 Initialize a result with `{0}` and destroy it after use:
 

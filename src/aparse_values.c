@@ -258,6 +258,8 @@ static aparse_error_t aparse__process_float(
 aparse_error_t aparse__process_primitive(
         const aparse_argument_t *arg,
         const char *carg,
+        const aparse__persistent_state_t *persistent,
+        const size_t token_idx,
         aparse_result_t *result)
 {
     aparse_error_t rc = APARSE_ERR_OK;
@@ -292,6 +294,52 @@ aparse_error_t aparse__process_primitive(
                 break;
             }
             memcpy(arg->out_val, carg, len + 1);
+            break;
+        }
+
+        case APARSE_TYPE_UTF16_STRING:
+        {
+            const char *token = NULL;
+            size_t prefix_bytes = 0;
+            size_t prefix_units = 0;
+            size_t value_len = 0;
+
+            if(!persistent || !persistent->argv ||
+                    !persistent->utf16_argv || token_idx >= persistent->argc)
+                return APARSE_ERR_INTERNAL;
+
+            token = persistent->argv[token_idx];
+            if((uintptr_t)carg < (uintptr_t)token ||
+                    (uintptr_t)carg > (uintptr_t)(token + strlen(token)))
+                return APARSE_ERR_INTERNAL;
+
+            prefix_bytes = (size_t)(carg - token);
+            value_len = strlen(carg);
+            rc = aparse_convert_utf8_to_utf16(
+                    (const uint8_t *)token, prefix_bytes, NULL, 0,
+                    &prefix_units, APARSE_CONVERSION_STRICT);
+            if(rc != APARSE_ERR_OK)
+                break;
+
+            if(arg->size == APARSE_STRING_UNBOUNDED)
+            {
+                *(const uint16_t **)arg->out_val =
+                    persistent->utf16_argv[token_idx] + prefix_units;
+                break;
+            }
+
+            {
+                size_t required = 0;
+                rc = aparse_convert_utf8_to_utf16(
+                        (const uint8_t *)carg, value_len,
+                        (uint16_t *)arg->out_val, arg->size - 1,
+                        &required, APARSE_CONVERSION_STRICT);
+                if(rc == APARSE_ERR_BUFFER_TOO_SMALL)
+                    rc = aparse__value_error(result, arg, carg,
+                            APARSE_UERR_VALUE_OVERFLOW);
+                else if(rc == APARSE_ERR_OK)
+                    ((uint16_t *)arg->out_val)[required] = 0;
+            }
             break;
         }
 
