@@ -242,6 +242,18 @@ static bool test_completion_print_result(
 }
 
 
+static bool test_completion_print_script(FILE *file, const aparse_result_t *result)
+{
+    int saved_stdout = -1;
+
+    if(!test_stdout_redirect(file, &saved_stdout))
+        return false;
+
+    aparse_print_completion_script(result);
+    return test_stdout_restore(saved_stdout);
+}
+
+
 /*
  * Build and execute a builtin __complete request.
  *
@@ -365,6 +377,87 @@ cleanup:
             &aparse_default_config);
 
     return success;
+}
+
+
+static bool test_completion_print_powershell(
+        FILE *file,
+        const aparse_argument_t *args,
+        size_t args_count,
+        const char *const *words,
+        size_t words_count)
+{
+    char *argv[3 + TEST_COMPLETION_MAX_WORDS] = {0};
+    int argc = 0;
+    size_t i = 0;
+    aparse_result_t completion_result = {0};
+    aparse_error_t rc = APARSE_ERR_OK;
+    bool success = false;
+
+    if(!file || !words || words_count == 0 ||
+       words_count > TEST_COMPLETION_MAX_WORDS)
+    {
+        return false;
+    }
+
+    argv[0] = (char *)"test-app";
+    argv[1] = (char *)"__complete";
+    argv[2] = (char *)"powershell";
+
+    for(i = 0; i < words_count; i++)
+    {
+        if(!words[i])
+            goto cleanup;
+
+        argv[3 + i] = (char *)words[i];
+    }
+
+    argc = (int)(3 + words_count);
+    rc = aparse_parse_from_argv(
+            argc,
+            argv,
+            args,
+            args_count,
+            &aparse_default_config,
+            &completion_result);
+
+    if(rc != APARSE_ERR_USER ||
+       completion_result.user_error != APARSE_UERR_BUILTIN_ACTION ||
+       completion_result.builtin_action != APARSE_BUILTIN_ACTION_COMPLETION ||
+       completion_result.completion.shell != APARSE_COMPLETION_POWERSHELL ||
+       completion_result.completion.current_word != words_count - 1)
+    {
+        goto cleanup;
+    }
+
+    success = test_completion_print_result(
+            file,
+            args,
+            args_count,
+            &completion_result);
+
+cleanup:
+    aparse_destroy_result(&completion_result, &aparse_default_config);
+    return success;
+}
+
+
+static bool test_completion_file_text_contains(FILE *file, const char *expected)
+{
+    char content[8192] = {0};
+    size_t length = 0;
+
+    if(!file || !expected)
+        return false;
+
+    if(fflush(file) != 0)
+        return false;
+
+    rewind(file);
+    length = fread(content, 1, sizeof(content) - 1, file);
+    content[length] = '\0';
+
+    return strstr(content, expected) != NULL;
 }
 
 
@@ -1222,6 +1315,229 @@ TEST test_completion_attached_callback_from_extension(void)
 }
 
 
+TEST test_powershell_completion_top_level_options(void)
+{
+    static const char *const words[] = {
+        "test-app", "--ver"
+    };
+
+    bool verbose = false;
+    bool versioned = false;
+    const aparse_argument_t args[] = {
+        APARSE_EZ_FLAG(NULL, "--verbose", &verbose, "Verbose output"),
+        APARSE_EZ_FLAG(NULL, "--versioned", &versioned, "Versioned output")
+    };
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    ASSERT(test_completion_print_powershell(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0])));
+    ASSERT(test_completion_file_contains(file, "--verbose"));
+    ASSERT(test_completion_file_contains(file, "--versioned"));
+
+    fclose(file);
+    PASS();
+}
+
+
+TEST test_powershell_completion_in_deepest_subcommand(void)
+{
+    static const char *const values[] = {
+        "alpha", "amber", "beta"
+    };
+    static test_completion_set_t completion = {
+        values, sizeof(values) / sizeof(values[0])
+    };
+    static const char *const words[] = {
+        "test-app", "build", "a"
+    };
+
+    char *source = NULL;
+    const aparse_argument_t build_args[] = {
+        {
+            .kind = APARSE_ARGUMENT_POSITIONAL,
+            .type = APARSE_TYPE_STRING,
+            .metavar = "SOURCE",
+            .out_val = &source,
+            .size = APARSE_STRING_UNBOUNDED,
+            .userdata = &completion,
+            .completion_fn = test_completion_emit_set
+        }
+    };
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+    const aparse_argument_t args[] = {
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    ASSERT(test_completion_print_powershell(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0])));
+    ASSERT(test_completion_file_contains(file, "alpha"));
+    ASSERT(test_completion_file_contains(file, "amber"));
+    ASSERT(!test_completion_file_contains(file, "beta"));
+
+    fclose(file);
+    PASS();
+}
+
+
+TEST test_powershell_completion_attached_option_value(void)
+{
+    static const char *const values[] = {"json", "yaml"};
+    static test_completion_set_t completion = {
+        values, sizeof(values) / sizeof(values[0])
+    };
+    static const char *const words[] = {
+        "test-app", "--format=y"
+    };
+
+    char *format = NULL;
+    const aparse_argument_t args[] = {
+        {
+            .kind = APARSE_ARGUMENT_OPTION,
+            .type = APARSE_TYPE_STRING,
+            .longopt = "--format",
+            .out_val = &format,
+            .size = APARSE_STRING_UNBOUNDED,
+            .userdata = &completion,
+            .completion_fn = test_completion_emit_set
+        }
+    };
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    ASSERT(test_completion_print_powershell(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0])));
+    ASSERT(test_completion_file_contains(file, "--format=yaml"));
+    ASSERT(!test_completion_file_contains(file, "--format=json"));
+
+    fclose(file);
+    PASS();
+}
+
+
+TEST test_powershell_completion_keeps_trailing_empty_word(void)
+{
+    static const char *const values[] = {"alpha", "beta"};
+    static test_completion_set_t completion = {
+        values, sizeof(values) / sizeof(values[0])
+    };
+    static const char *const words[] = {
+        "test-app", "build", ""
+    };
+
+    char *source = NULL;
+    bool child_flag = false;
+    const aparse_argument_t build_args[] = {
+        {
+            .kind = APARSE_ARGUMENT_POSITIONAL,
+            .type = APARSE_TYPE_STRING,
+            .metavar = "SOURCE",
+            .out_val = &source,
+            .size = APARSE_STRING_UNBOUNDED,
+            .userdata = &completion,
+            .completion_fn = test_completion_emit_set
+        },
+        APARSE_EZ_FLAG(NULL, "--child-only", &child_flag, "Child option")
+    };
+    const aparse_argument_t commands[] = {
+        APARSE_EZ_SUBPARSER("build", "Build the project", build_args)
+    };
+    const aparse_argument_t args[] = {
+        APARSE_EZ_SUBPARSERS("COMMAND", commands)
+    };
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    ASSERT(test_completion_print_powershell(
+            file,
+            args,
+            sizeof(args) / sizeof(args[0]),
+            words,
+            sizeof(words) / sizeof(words[0])));
+    ASSERT(test_completion_file_contains(file, "alpha"));
+    ASSERT(test_completion_file_contains(file, "beta"));
+    ASSERT(test_completion_file_contains(file, "--child-only"));
+
+    fclose(file);
+    PASS();
+}
+
+
+TEST test_powershell_completion_script_quotes_command_and_tracks_cursor(void)
+{
+    char *argv[] = {
+        (char *)"C:\\Tools\\A'B\\test-app.exe",
+        (char *)"--completion-script",
+        (char *)"powershell"
+    };
+    aparse_result_t result = {0};
+    aparse_error_t rc = APARSE_ERR_OK;
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    rc = aparse_parse_from_argv(
+            (int)(sizeof(argv) / sizeof(argv[0])),
+            argv,
+            NULL,
+            0,
+            &aparse_default_config,
+            &result);
+
+    ASSERT_EQ(APARSE_ERR_USER, rc);
+    ASSERT_EQ(APARSE_UERR_BUILTIN_ACTION, result.user_error);
+    ASSERT_EQ(APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT, result.builtin_action);
+    ASSERT_EQ(APARSE_COMPLETION_POWERSHELL, result.completion.shell);
+    ASSERT(test_completion_print_script(file, &result));
+
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "$aparseCommand = 'C:\\Tools\\A''B\\test-app.exe'"));
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "$aparseCommandNames = @('C:\\Tools\\A''B\\test-app.exe', 'test-app.exe', 'test-app')"));
+    ASSERT(test_completion_file_text_contains(file, "$aparseCommandNames += $aparseExecutablePath"));
+    ASSERT(test_completion_file_text_contains(file, "$commandAst.GetCommandName()"));
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "WildcardPattern]::Escape($aparseCommand)"));
+    ASSERT(test_completion_file_text_contains(file, "[System.Management.Automation.WildcardPattern]::Escape($aparseInvokedCommand)"));
+    ASSERT(test_completion_file_text_contains(file, "$aparseScriptBlock = $aparseScriptBlock.GetNewClosure()"));
+    ASSERT(test_completion_file_text_contains(file, "Register-ArgumentCompleter -NativeFallback -ScriptBlock $aparseScriptBlock"));
+    ASSERT(test_completion_file_text_contains(file, "Parameters.ContainsKey('NativeFallback')"));
+    ASSERT(test_completion_file_text_contains(file, "$env:APARSE_DISABLE_NATIVE_FALLBACK -ne '1'"));
+    ASSERT(test_completion_file_text_contains(file, "$extent.EndOffset -lt $cursorPosition"));
+    ASSERT(test_completion_file_text_contains(file, "& $aparseExecutablePath __complete powershell @aparseWords"));
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "$candidate.Replace(\"'\", \"''\")"));
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "[A-Za-z0-9_./\\x5C:=+-]+"));
+    ASSERT(test_completion_file_text_contains(
+            file,
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)"));
+
+    fclose(file);
+    aparse_destroy_result(&result, &aparse_default_config);
+    PASS();
+}
+
 TEST test_completion_script_action_suggests_bash(void)
 {
     static const char *const words[] = {
@@ -1248,6 +1564,27 @@ TEST test_completion_script_action_suggests_bash(void)
     PASS();
 }
 
+
+TEST test_completion_script_action_suggests_powershell(void)
+{
+    static const char *const words[] = {
+        "test-app", "--completion-script", "p"
+    };
+    FILE *file = tmpfile();
+
+    ASSERT(file != NULL);
+    ASSERT(test_completion_print(
+            file,
+            NULL,
+            0,
+            words,
+            sizeof(words) / sizeof(words[0]),
+            2));
+    ASSERT(test_completion_file_contains(file, "powershell"));
+
+    fclose(file);
+    PASS();
+}
 
 TEST test_completion_attached_value_for_option_without_dash_prefix(void)
 {
@@ -1503,7 +1840,13 @@ SUITE(test_completion_suite)
     RUN_TEST(test_completion_subcommands_are_discovered_from_scope);
     RUN_TEST(test_completion_recommends_subcommands_for_builtin_request);
     RUN_TEST(test_completion_attached_callback_from_extension);
+    RUN_TEST(test_powershell_completion_top_level_options);
+    RUN_TEST(test_powershell_completion_in_deepest_subcommand);
+    RUN_TEST(test_powershell_completion_attached_option_value);
+    RUN_TEST(test_powershell_completion_keeps_trailing_empty_word);
+    RUN_TEST(test_powershell_completion_script_quotes_command_and_tracks_cursor);
     RUN_TEST(test_completion_script_action_suggests_bash);
+    RUN_TEST(test_completion_script_action_suggests_powershell);
     RUN_TEST(test_completion_attached_value_for_option_without_dash_prefix);
     RUN_TEST(test_completion_positional_callback_and_options_for_dash_prefix);
     RUN_TEST(test_completion_pending_value_still_suggests_options);

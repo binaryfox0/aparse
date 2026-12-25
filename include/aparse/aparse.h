@@ -625,6 +625,7 @@ typedef enum
 {
     APARSE_COMPLETION_NONE,
     APARSE_COMPLETION_BASH,
+    APARSE_COMPLETION_POWERSHELL,
     APARSE_COMPLETION_COUNT
 } aparse_completion_shell_t;
 

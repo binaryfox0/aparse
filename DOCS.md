@@ -95,7 +95,7 @@ The default parser configuration provides:
 - Allocator: `malloc`, `realloc`, and `free`
 - Help: `-h` and `--help`
 - Version: `-v` and `--version`
-- Completion script: `--completion-script SHELL` (Bash)
+- Completion script: `--completion-script SHELL` (Bash, PowerShell)
 
 A custom configuration must provide `realloc` and `free`. `malloc` is optional; when omitted, allocation uses `realloc(userdata, NULL, size)`.
 
@@ -288,19 +288,30 @@ when parsing reports a missing positional or option value. Completion discovers
 options and subcommands from those definitions, recursively flattening
 `APARSE_ARGUMENT_EXTENSION` entries.
 
-The built-in `--completion-script SHELL` action currently supports `bash`.
-`aparse_print_completion_script()` prints the generated registration function;
-applications can expose it through `--completion-script=bash` and let users
-evaluate the output:
+The built-in `--completion-script SHELL` action supports `bash` and
+`powershell`. `aparse_print_completion_script()` prints the generated shell
+registration code.
+
+Activate Bash completion with:
 
 ```bash
 eval "$(myapp --completion-script=bash)"
 ```
 
-The Bash integration invokes the application with `__complete bash ...` and
-uses NUL-delimited candidate output. The application should parse only the words
-before `COMP_CWORD` and pass the current word as `prefix` to
-`aparse_print_completion()`.
+Activate PowerShell completion with:
+
+```powershell
+myapp --completion-script=powershell | Out-String | Invoke-Expression
+```
+
+The Bash and PowerShell integrations invoke the application with
+`__complete SHELL ...` and use NUL-delimited candidate output. The PowerShell
+script registers explicit command names on all supported versions. On
+PowerShell 7.6 and newer, it also registers a path-aware `-NativeFallback`
+completer, allowing relative and absolute paths to resolve to the same
+executable. Since PowerShell permits only one native fallback completer per
+session, set `$env:APARSE_DISABLE_NATIVE_FALLBACK = '1'` before evaluating the
+script to keep an existing fallback registration.
 
 ## Parsing API
 

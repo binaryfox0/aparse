@@ -34,149 +34,6 @@
 #include "aparse_completion_priv.h"
 
 /* ========================================================================= */
-/* MARK: Completion script                                                  */
-/* ========================================================================= */
-
-static const char *aparse__completion_shell_from_string(
-        const aparse_completion_shell_t shell)
-{
-    const char *strings[APARSE_COMPLETION_COUNT] =
-    {
-        [APARSE_COMPLETION_NONE] = "none",
-        [APARSE_COMPLETION_BASH] = "bash"
-    };
-
-    if(shell < 0 || shell >= APARSE_COMPLETION_COUNT)
-        return "unknown";
-
-    return strings[shell];
-}
-
-static bool aparse__write_bash_quoted(const char *value)
-{
-    const char *p = value;
-
-    if(fputc('\'', stdout) == EOF)
-        return false;
-
-    while(*p != '\0')
-    {
-        if(*p == '\'')
-        {
-            if(fputs("'\\''", stdout) == EOF)
-                return false;
-        }
-        else if(fputc((unsigned char)*p, stdout) == EOF)
-        {
-            return false;
-        }
-
-        ++p;
-    }
-
-    return fputc('\'', stdout) != EOF;
-}
-
-static unsigned int aparse__completion_function_hash(const char *command)
-{
-    const unsigned char *p = (const unsigned char *)command;
-    unsigned int hash = 2166136261u;
-
-    while(*p != '\0')
-    {
-        hash ^= (unsigned int)*p++;
-        hash *= 16777619u;
-    }
-
-    return hash;
-}
-
-static void aparse__print_bash_completion_script(
-        const aparse_result_t *result)
-{
-    char program_name[APARSE__PROGRAM_NAME_MAX] = {0};
-    const char *command = NULL;
-    unsigned int function_hash = 0;
-
-    command = result->program;
-    if(!command || command[0] == '\0')
-    {
-        aparse_get_program_name(program_name, sizeof(program_name));
-        command = program_name;
-    }
-
-    if(command[0] == '\0')
-    {
-        APARSE__ERROR("aparse", "cannot determine completion command name");
-        return;
-    }
-
-    function_hash = aparse__completion_function_hash(command);
-
-    printf("_aparse_completion_%08x()\n", function_hash);
-    fputs("{\n", stdout);
-    fputs("    local _aparse_candidate\n", stdout);
-    fputs("    COMPREPLY=()\n", stdout);
-    fputs("\n", stdout);
-    fputs("    while IFS= read -r -d '' _aparse_candidate; do\n", stdout);
-    fputs("        COMPREPLY+=(\"$_aparse_candidate\")\n", stdout);
-    fputs("    done < <(\n", stdout);
-    fputs("        command -- ", stdout);
-
-    if(!aparse__write_bash_quoted(command))
-        return;
-
-    fputs(" __complete bash \\\n", stdout);
-    fputs("            \"$COMP_CWORD\" \\\n", stdout);
-    fputs("            \"$COMP_POINT\" \\\n", stdout);
-    fputs("            \"$COMP_LINE\" \\\n", stdout);
-    fputs("            \"$COMP_WORDBREAKS\" \\\n", stdout);
-    fputs("            \"${COMP_WORDS[@]}\"\n", stdout);
-    fputs("    )\n", stdout);
-    fputs("\n", stdout);
-    fputs("    return 0\n", stdout);
-    fputs("}\n", stdout);
-    fputs("complete -o default -F _aparse_completion_", stdout);
-    printf("%08x", function_hash);
-    fputs(" -- ", stdout);
-
-    if(!aparse__write_bash_quoted(command))
-        return;
-
-    fputc('\n', stdout);
-}
-
-void aparse_print_completion_script(const aparse_result_t *result)
-{
-    if(!result ||
-       result->user_error != APARSE_UERR_BUILTIN_ACTION ||
-       result->builtin_action != APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
-    {
-        APARSE__ERROR(
-                "aparse",
-                "result does not contain a completion-script request");
-        return;
-    }
-
-    switch(result->completion.shell)
-    {
-        case APARSE_COMPLETION_BASH:
-            aparse__print_bash_completion_script(result);
-            break;
-
-        case APARSE_COMPLETION_NONE:
-        case APARSE_COMPLETION_COUNT:
-        default:
-            APARSE__ERROR(
-                    "aparse",
-                    "unsupported completion shell: \"%s\"",
-                    aparse__completion_shell_from_string(
-                        result->completion.shell));
-            break;
-    }
-}
-
-/* ========================================================================= */
 /* MARK: Candidate generation                                               */
 /* ========================================================================= */
 
@@ -514,13 +371,13 @@ static bool aparse__completion_value_is_pending(
          result->value && strcmp(result->value, "=") == 0);
 }
 
-void aparse_print_completion(
+void aparse__print_completion_candidates(
         const aparse_argument_t *args,
         const size_t args_count,
         const aparse_result_t *result,
         const aparse_config_t *config)
 {
-    static const char *const completion_shells[] = { "bash" };
+    static const char *const completion_shells[] = { "bash", "powershell" };
 
     const aparse_completion_t *completion = NULL;
     const aparse_argument_t *value_arg = NULL;
@@ -541,15 +398,8 @@ void aparse_print_completion(
     bool value_pending = false;
     bool success = true;
 
-    if(!result)
-    {
+    if((!args && args_count > 0) || !result || !config)
         return;
-    }
-
-    if(!config)
-    {
-        config = &aparse_default_config;
-    }
 
     completion = &result->completion;
 
@@ -851,6 +701,91 @@ cleanup:
     aparse_destroy_array(&seen, config);
     aparse_destroy_result(&completion_result, config);
 
+}
+
+/* ========================================================================= */
+/* MARK: Public dispatch                                                     */
+/* ========================================================================= */
+
+static const char *aparse__completion_shell_from_string(
+        const aparse_completion_shell_t shell)
+{
+    const char *strings[APARSE_COMPLETION_COUNT] =
+    {
+        [APARSE_COMPLETION_NONE] = "none",
+        [APARSE_COMPLETION_BASH] = "bash",
+        [APARSE_COMPLETION_POWERSHELL] = "powershell"
+    };
+
+    if(shell < 0 || shell >= APARSE_COMPLETION_COUNT)
+        return "unknown";
+
+    return strings[shell];
+}
+
+void aparse_print_completion_script(const aparse_result_t *result)
+{
+    if(!result ||
+       result->user_error != APARSE_UERR_BUILTIN_ACTION ||
+       result->builtin_action != APARSE_BUILTIN_ACTION_COMPLETION_SCRIPT)
+    {
+        APARSE__ERROR(
+                "aparse",
+                "result does not contain a completion-script request");
+        return;
+    }
+
+    switch(result->completion.shell)
+    {
+        case APARSE_COMPLETION_BASH:
+            aparse__print_bash_completion_script(result);
+            break;
+
+        case APARSE_COMPLETION_POWERSHELL:
+            aparse__print_powershell_completion_script(result);
+            break;
+
+        case APARSE_COMPLETION_NONE:
+        case APARSE_COMPLETION_COUNT:
+        default:
+            APARSE__ERROR(
+                    "aparse",
+                    "unsupported completion shell: \"%s\"",
+                    aparse__completion_shell_from_string(
+                        result->completion.shell));
+            break;
+    }
+}
+
+void aparse_print_completion(
+        const aparse_argument_t *args,
+        const size_t args_count,
+        const aparse_result_t *result,
+        const aparse_config_t *config)
+{
+    if(!result)
+        return;
+
+    switch(result->completion.shell)
+    {
+        case APARSE_COMPLETION_BASH:
+            aparse__print_bash_completion(args, args_count, result, config);
+            break;
+
+        case APARSE_COMPLETION_POWERSHELL:
+            aparse__print_powershell_completion(args, args_count, result, config);
+            break;
+
+        case APARSE_COMPLETION_NONE:
+        case APARSE_COMPLETION_COUNT:
+        default:
+            APARSE__ERROR(
+                    "aparse",
+                    "unsupported completion shell: \"%s\"",
+                    aparse__completion_shell_from_string(
+                        result->completion.shell));
+            break;
+    }
 }
 
 void aparse__destroy_completion(

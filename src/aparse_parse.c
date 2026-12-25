@@ -817,6 +817,165 @@ static void aparse__completion_remap_tokens(
     }
 }
 
+static const aparse_argument_t aparse__bash_completion_args_template[] =
+{
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .type = APARSE_TYPE_UINT,
+        .metavar = "BASH_CWORD",
+        .help = "zero-based index of the current word"
+    },
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .type = APARSE_TYPE_UINT,
+        .metavar = "BASH_POINT",
+        .help = "cursor position within the command line"
+    },
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .type = APARSE_TYPE_STRING,
+        .metavar = "BASH_LINE",
+        .help = "full command line being completed"
+    },
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .type = APARSE_TYPE_STRING,
+        .metavar = "BASH_WORDBREAKS",
+        .help = "characters used to split words during completion"
+    },
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .type = APARSE_TYPE_STRING,
+        .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 0),
+        .metavar = "BASH_WORDS",
+        .help = "command-line words as parsed by Bash"
+    }
+};
+
+/* PowerShell supplies the full command token list. Its current word is last. */
+static const aparse_argument_t aparse__pwsh_completion_args_template[] =
+{
+    {
+        .kind = APARSE_ARGUMENT_POSITIONAL,
+        .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 0),
+        .metavar = "PWSH_WORDS",
+        .help = "command-line arguments as parsed by PowerShell"
+    }
+};
+
+static const aparse_argument_t aparse__shell_completion_args_template[] =
+{
+    APARSE_EZ_SUBPARSER(
+            "bash",
+            "shell completion for Bash",
+            aparse__bash_completion_args_template),
+    APARSE_EZ_SUBPARSER(
+            "powershell",
+            "shell completion for PowerShell",
+            aparse__pwsh_completion_args_template)
+};
+
+static const aparse_argument_t aparse__completion_args_template[] =
+{
+    APARSE_EZ_SUBPARSERS(
+            "shell",
+            aparse__shell_completion_args_template)
+};
+
+static aparse_argument_t *aparse__construct_completion_args(
+        aparse_result_t *result,
+        aparse_config_t *config)
+{
+    aparse_argument_t *completion_args = NULL;
+    aparse_argument_t *ptr = NULL;
+
+    assert(result);
+    assert(config);
+
+    completion_args = aparse__args_deep_copy(
+            aparse__completion_args_template,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            config);
+
+    if(!completion_args)
+    {
+        APARSE__ERROR("aparse", "failed to allocate completion arguments");
+        return NULL;
+    }
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "BASH_CWORD");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.current_word;
+    ptr->size = sizeof(result->completion.current_word);
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "BASH_POINT");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.current_position;
+    ptr->size = sizeof(result->completion.current_position);
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "BASH_LINE");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.command_line;
+    ptr->size = APARSE_STRING_UNBOUNDED;
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "BASH_WORDBREAKS");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.word_breaks;
+    ptr->size = APARSE_STRING_UNBOUNDED;
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "BASH_WORDS");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.words;
+    ptr->size = APARSE_STRING_UNBOUNDED;
+
+    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
+            completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            "PWSH_WORDS");
+    assert(ptr != NULL);
+    if(!ptr)
+        goto invalid_template;
+    ptr->out_val = &result->completion.words;
+    ptr->size = APARSE_STRING_UNBOUNDED;
+
+    return completion_args;
+
+invalid_template:
+    APARSE__ERROR("aparse", "completion argument template is incomplete");
+
+    aparse__args_deep_free(
+            &completion_args,
+            APARSE__ARRSZ(aparse__completion_args_template),
+            config);
+
+    return NULL;
+}
+
 static void aparse__process_completion_request(
         const aparse__persistent_state_t *persistent,
         aparse_result_t *result)
@@ -824,50 +983,7 @@ static void aparse__process_completion_request(
     aparse_result_t completion_result = {0};
     aparse_config_t completion_config = {0};
     aparse_error_t parse_rc = APARSE_ERR_OK;
-    static const aparse_argument_t bash_args_template[] =
-    {
-        {
-            .kind = APARSE_ARGUMENT_POSITIONAL,
-            .type = APARSE_TYPE_UINT,
-            .metavar = "COMP_CWORD",
-            .help = "current word index"
-        },
-        {
-            .kind = APARSE_ARGUMENT_POSITIONAL,
-            .type = APARSE_TYPE_UINT,
-            .metavar = "COMP_POINT",
-            .help = "current position"
-        },
-        {
-            .kind = APARSE_ARGUMENT_POSITIONAL,
-            .type = APARSE_TYPE_STRING,
-            .metavar = "COMP_LINE",
-            .help = "command line"
-        },
-        {
-            .kind = APARSE_ARGUMENT_POSITIONAL,
-            .type = APARSE_TYPE_STRING,
-            .metavar = "COMP_WORDBREAKS",
-            .help = "word breaks"
-        },
-        {
-            .kind = APARSE_ARGUMENT_POSITIONAL,
-            .type = APARSE_TYPE_STRING,
-            .nargs = APARSE_NARGS(APARSE_NARGS_MINIMUM, 0),
-            .metavar = "COMP_WORDS"
-        }
-    };
-    static const aparse_argument_t shell_args_template[] =
-    {
-        APARSE_EZ_SUBPARSER("bash", "shell completion for bash",
-                bash_args_template)
-    };
-    static const aparse_argument_t completion_args_template[] =
-    {
-        APARSE_EZ_SUBPARSERS("shell", shell_args_template)
-    };
     aparse_argument_t *completion_args = NULL;
-    aparse_argument_t *ptr = NULL;
 
     assert(persistent);
     assert(persistent->config);
@@ -879,68 +995,18 @@ static void aparse__process_completion_request(
     completion_config.builtin_actions[APARSE_BUILTIN_ACTION_HELP] =
         aparse_default_config.builtin_actions[APARSE_BUILTIN_ACTION_HELP];
 
-    completion_args = aparse__args_deep_copy(
-            completion_args_template,
-            APARSE__ARRSZ(completion_args_template),
-            &completion_config);
+    completion_args = aparse__construct_completion_args(
+            result, &completion_config);
 
     if(!completion_args)
-    {
-        APARSE__ERROR("aparse", "failed to allocate completion arguments");
-        return;
-    }
-
-    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
-            completion_args, APARSE__ARRSZ(completion_args_template),
-            "COMP_CWORD");
-    assert(ptr != NULL);
-    if(!ptr)
-        goto invalid_template;
-    ptr->out_val = &result->completion.current_word;
-    ptr->size = sizeof(result->completion.current_word);
-
-    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
-            completion_args, APARSE__ARRSZ(completion_args_template),
-            "COMP_POINT");
-    assert(ptr != NULL);
-    if(!ptr)
-        goto invalid_template;
-    ptr->out_val = &result->completion.current_position;
-    ptr->size = sizeof(result->completion.current_position);
-
-    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
-            completion_args, APARSE__ARRSZ(completion_args_template),
-            "COMP_LINE");
-    assert(ptr != NULL);
-    if(!ptr)
-        goto invalid_template;
-    ptr->out_val = &result->completion.command_line;
-    ptr->size = APARSE_STRING_UNBOUNDED;
-
-    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
-            completion_args, APARSE__ARRSZ(completion_args_template),
-            "COMP_WORDBREAKS");
-    assert(ptr != NULL);
-    if(!ptr)
-        goto invalid_template;
-    ptr->out_val = &result->completion.word_breaks;
-    ptr->size = APARSE_STRING_UNBOUNDED;
-
-    ptr = (aparse_argument_t *)(uintptr_t)aparse__arg_find_by_name(
-            completion_args, APARSE__ARRSZ(completion_args_template),
-            "COMP_WORDS");
-    assert(ptr != NULL);
-    if(!ptr)
-        goto invalid_template;
-    ptr->out_val = &result->completion.words;
-    ptr->size = APARSE_STRING_UNBOUNDED;
+        goto cleanup;
 
     completion_config.start_idx = (int)persistent->current_idx;
     parse_rc = aparse_parse_from_argv(
             (int)persistent->argc,
             persistent->argv,
             completion_args,
-            APARSE__ARRSZ(completion_args_template),
+            APARSE__ARRSZ(aparse__completion_args_template),
             &completion_config,
             &completion_result);
 
@@ -949,9 +1015,9 @@ static void aparse__process_completion_request(
         aparse__result_remap(
                 &completion_result,
                 completion_args,
-                APARSE__ARRSZ(completion_args_template),
-                completion_args_template,
-                APARSE__ARRSZ(completion_args_template));
+                APARSE__ARRSZ(aparse__completion_args_template),
+                aparse__completion_args_template,
+                APARSE__ARRSZ(aparse__completion_args_template));
 
         aparse__destroy_completion(&result->completion, &completion_config);
         aparse__free(persistent->config, result->cmdline.tok);
@@ -960,18 +1026,45 @@ static void aparse__process_completion_request(
         memset(&completion_result, 0, sizeof(completion_result));
     }
 
-    aparse__completion_remap_tokens(
-            &result->completion, &completion_result.cmdline, persistent->argv);
-    goto cleanup;
+    if(parse_rc == APARSE_ERR_OK &&
+       completion_result.subcommand_root.children.size == 1)
+    {
+        const aparse_subcommand_node_t *shell_node =
+            &aparse_array_get(
+                    &completion_result.subcommand_root.children,
+                    aparse_subcommand_node_t,
+                    0);
 
-invalid_template:
-    APARSE__ERROR("aparse", "completion argument template is incomplete");
+        if(shell_node && shell_node->command && shell_node->command->longopt)
+        {
+            if(strcmp(shell_node->command->longopt, "bash") == 0)
+            {
+                result->completion.shell = APARSE_COMPLETION_BASH;
+            }
+            else if(strcmp(shell_node->command->longopt, "powershell") == 0)
+            {
+                result->completion.shell = APARSE_COMPLETION_POWERSHELL;
+                result->completion.current_word =
+                    result->completion.words.size > 0 ?
+                    result->completion.words.size - 1 : 0;
+            }
+        }
+    }
+
+    aparse__completion_remap_tokens(
+            &result->completion,
+            &completion_result.cmdline,
+            persistent->argv);
 
 cleanup:
-    aparse__args_deep_free(
-            &completion_args,
-            APARSE__ARRSZ(completion_args_template),
-            &completion_config);
+    if(completion_args)
+    {
+        aparse__args_deep_free(
+                &completion_args,
+                APARSE__ARRSZ(aparse__completion_args_template),
+                &completion_config);
+    }
+
     aparse_destroy_result(&completion_result, &completion_config);
 }
 
@@ -1067,6 +1160,11 @@ aparse_error_t aparse__parse_recursive(
                     {
                         .name = "bash",
                         .value = APARSE_COMPLETION_BASH
+                    },
+                    [APARSE_COMPLETION_POWERSHELL] = 
+                    {
+                        .name = "powershell",
+                        .value = APARSE_COMPLETION_POWERSHELL
                     }
                 };
                 static aparse_enum_t shell_enum =

@@ -329,12 +329,24 @@ After parsing all complete words before the cursor, call
 `aparse_print_completion(&result, current_word, &config)`. It discovers options
 and subcommands from the parsed scope chain, including definitions inside
 `APARSE_ARGUMENT_EXTENSION`, and writes NUL-delimited candidates to stdout.
-Generate Bash registration code with `--completion-script=bash`, then activate
-it in the current shell with:
+Generate and activate Bash completion in the current shell with:
 
 ```bash
 eval "$(myapp --completion-script=bash)"
 ```
+
+For PowerShell, evaluate the generated script with:
+
+```powershell
+myapp --completion-script=powershell | Out-String | Invoke-Expression
+```
+
+On PowerShell 7.6 and newer, the script also registers a path-aware
+`-NativeFallback` completer, so relative and absolute executable paths resolve
+to the same application. Older PowerShell versions use the explicit command
+names only. `-NativeFallback` is a single session-wide registration; set
+`$env:APARSE_DISABLE_NATIVE_FALLBACK = '1'` before evaluating the script to
+avoid replacing an existing fallback completer.
 
 ## Parsing APIs
 
@@ -371,7 +383,7 @@ The Windows parser supports quoted arguments and backslash rules used for Window
 - `malloc`, `realloc`, and `free`
 - Help: `-h` and `--help`
 - Version: `-v` and `--version`
-- Completion script: `--completion-script SHELL` (Bash)
+- Completion script: `--completion-script SHELL` (Bash, PowerShell)
 
 A custom `aparse_config_t` can set its own help and version spellings, allocator callbacks, and allocator userdata. The `realloc` and `free` callbacks are required. When `malloc` is omitted, allocation falls back to `realloc(userdata, NULL, size)`.
 

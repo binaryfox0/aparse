@@ -22,14 +22,32 @@
  * SOFTWARE.
  */
 
-#ifndef APARSE_COMPLETION_H
-#define APARSE_COMPLETION_H
+#ifndef APARSE_COMPLETION_PRIV_H
+#define APARSE_COMPLETION_PRIV_H
 
-typedef struct aparse_completion aparse_completion_t;
-typedef struct aparse_config aparse_config_t;
+#include <aparse/aparse.h>
+
+void aparse__print_completion_candidates(
+        const aparse_argument_t *args,
+        size_t args_count,
+        const aparse_result_t *result,
+        const aparse_config_t *config);
+void aparse__print_bash_completion(
+        const aparse_argument_t *args,
+        size_t args_count,
+        const aparse_result_t *result,
+        const aparse_config_t *config);
+void aparse__print_powershell_completion(
+        const aparse_argument_t *args,
+        size_t args_count,
+        const aparse_result_t *result,
+        const aparse_config_t *config);
+void aparse__print_bash_completion_script(const aparse_result_t *result);
+void aparse__print_powershell_completion_script(const aparse_result_t *result);
+
 void aparse__destroy_completion(
         aparse_completion_t *completion,
         const aparse_config_t *config);
 
 
-#endif /* APARSE_COMPLETION_H */
+#endif /* APARSE_COMPLETION_PRIV_H */
